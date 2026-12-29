@@ -11,6 +11,8 @@ import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.hardware.camera2.CameraMetadata
+import android.hardware.camera2.CaptureRequest
 import android.media.MediaMetadataRetriever
 import android.media.MediaScannerConnection
 import android.net.Uri
@@ -22,6 +24,7 @@ import android.os.HandlerThread
 import android.os.Looper
 import android.provider.MediaStore
 import android.util.Log
+import android.util.Range
 import android.util.Rational
 import android.util.Size
 import android.view.Gravity
@@ -289,6 +292,12 @@ class MainActivity : AppCompatActivity() {
 
     private var currentExposureIndex =
         0
+
+    private val videoBrightness =
+        VideoBrightness()
+
+    private var exposureStep =
+        0f
 
     private lateinit var focusChecker:
         FocusChecker
@@ -576,7 +585,9 @@ class MainActivity : AppCompatActivity() {
                 },
                 onLost = {
                     focusView.showFocusLost()
-                }
+                },
+                onCameraResult =
+                    videoBrightness::onCameraResult
             )
     }
 
@@ -898,6 +909,11 @@ class MainActivity : AppCompatActivity() {
             .setExposureCompensationIndex(
                 requestedIndex
             )
+
+        videoBrightness.changed(
+            requestedIndex *
+                exposureStep
+        )
     }
 
     /** -1 is the darkest setting, 0 is normal and 1 is the brightest. */
@@ -1024,6 +1040,18 @@ class MainActivity : AppCompatActivity() {
         val range =
             state
                 .exposureCompensationRange
+
+        exposureStep =
+            state
+                .exposureCompensationStep
+                .toFloat()
+
+        videoBrightness.attach(
+            camera,
+            video =
+                captureMode ==
+                    CaptureMode.VIDEO
+        )
 
         exposureMinIndex =
             range.lower
@@ -1397,6 +1425,27 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * 30 pictures per second, but fewer in the dark. A fixed 30 leaves no room
+     * to make a dark video brighter.
+     */
+    private fun videoFrameRates(
+        provider: ProcessCameraProvider,
+        selector: CameraSelector
+    ): Range<Int>? =
+        runCatching {
+            provider
+                .getCameraInfo(selector)
+                .supportedFrameRateRanges
+                .filter {
+                    it.upper == 30 &&
+                        it.lower in 14..29
+                }
+                .minByOrNull {
+                    it.lower
+                }
+        }.getOrNull()
+
     /** Width divided by height of the picture on the screen. */
     private fun pictureRatio(): Float =
         captureFrame.width
@@ -1449,11 +1498,46 @@ class MainActivity : AppCompatActivity() {
         val previewBuilder =
             Preview.Builder()
 
-        Camera2Interop
-            .Extender(previewBuilder)
-            .setSessionCaptureCallback(
-                focusChecker.captureCallback
-            )
+        val cameraOptions =
+            Camera2Interop
+                .Extender(previewBuilder)
+                .setSessionCaptureCallback(
+                    focusChecker.captureCallback
+                )
+
+        val selector =
+            CameraSelector.Builder()
+                .requireLensFacing(
+                    lensFacing
+                )
+                .build()
+
+        if (
+            captureMode ==
+            CaptureMode.VIDEO
+        ) {
+            // Brightness works in photo mode. This asks the camera to treat
+            // light in video the same way as there.
+            cameraOptions
+                .setCaptureRequestOption(
+                    CaptureRequest
+                        .CONTROL_CAPTURE_INTENT,
+                    CameraMetadata
+                        .CONTROL_CAPTURE_INTENT_PREVIEW
+                )
+
+            videoFrameRates(
+                provider,
+                selector
+            )?.let {
+                cameraOptions
+                    .setCaptureRequestOption(
+                        CaptureRequest
+                            .CONTROL_AE_TARGET_FPS_RANGE,
+                        it
+                    )
+            }
+        }
 
         val preview =
             previewBuilder
@@ -1486,13 +1570,6 @@ class MainActivity : AppCompatActivity() {
         preview.surfaceProvider =
             cameraPreview
                 .surfaceProvider
-
-        val selector =
-            CameraSelector.Builder()
-                .requireLensFacing(
-                    lensFacing
-                )
-                .build()
 
         return try {
             activeCamera

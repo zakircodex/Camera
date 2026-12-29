@@ -25,7 +25,9 @@ class FocusChecker(
     private val onFocused: () -> Unit,
     private val onFailed: () -> Unit,
     /** It was sharp, but the phone or the subject has moved since. */
-    private val onLost: () -> Unit
+    private val onLost: () -> Unit,
+    /** Every result of the camera, on the camera's own thread. */
+    private val onCameraResult: (CaptureResult) -> Unit
 ) {
 
     private val handler = Handler(Looper.getMainLooper())
@@ -60,6 +62,7 @@ class FocusChecker(
             }
             lensStill = result.get(CaptureResult.LENS_STATE) !=
                 CaptureResult.LENS_STATE_MOVING
+            onCameraResult(result)
         }
     }
 
