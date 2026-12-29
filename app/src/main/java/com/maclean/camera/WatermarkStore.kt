@@ -64,7 +64,7 @@ object WatermarkStore {
     ): WatermarkSettings {
         val preferences = prefs(context)
         val base = WatermarkSettings.defaultFor(template)
-        val key = "position_${template.name}"
+        val key = "place_${template.name}"
 
         return WatermarkSettings(
             scale = preferences.getFloat("${key}_scale", base.scale)
@@ -75,7 +75,7 @@ object WatermarkStore {
             centerX = preferences.getFloat("${key}_x", base.centerX)
                 .coerceIn(0f, 1f),
             centerY = preferences.getFloat("${key}_y", base.centerY)
-                .coerceIn(0f, CaptureAreaConfig.BOTTOM_FRACTION)
+                .coerceIn(0f, 1f)
         )
     }
 
@@ -84,7 +84,7 @@ object WatermarkStore {
         template: WatermarkTemplate,
         settings: WatermarkSettings
     ) {
-        val key = "position_${template.name}"
+        val key = "place_${template.name}"
 
         prefs(context).edit()
             .putFloat("${key}_scale", settings.scale)

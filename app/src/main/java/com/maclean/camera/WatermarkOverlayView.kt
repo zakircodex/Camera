@@ -141,26 +141,17 @@ constructor(
         val currentLogo =
             logo ?: return
 
-        val captureHeight =
-            CaptureAreaConfig
-                .captureHeight(
-                    height.toFloat()
-                )
-
         lastPanelRect =
             WatermarkRenderer.draw(
                 canvas = canvas,
                 outputWidth =
                     width.toFloat(),
                 outputHeight =
-                    captureHeight,
+                    height.toFloat(),
                 logo = currentLogo,
                 data = watermarkData,
                 settings =
-                    CaptureAreaConfig
-                        .toCaptureAreaSettings(
-                            watermarkSettings
-                        ),
+                    watermarkSettings,
                 backgroundBitmap = null
             )
     }
@@ -219,8 +210,7 @@ constructor(
                                     height.coerceAtLeast(1)
                             ).coerceIn(
                                 0f,
-                                CaptureAreaConfig
-                                    .BOTTOM_FRACTION
+                                1f
                             )
                     )
 
@@ -252,16 +242,10 @@ constructor(
                         event.y -
                             lastTouchY
 
-                    val captureHeight =
-                        CaptureAreaConfig
-                            .captureHeight(
-                                height.toFloat()
-                            )
-
                     /**
                      * Clamp the actual movement using the rendered
                      * watermark rectangle. This guarantees that the
-                     * watermark cannot cross into the non-capture area.
+                     * watermark cannot leave the picture.
                      */
                     val appliedDeltaX =
                         clampMovement(
@@ -284,7 +268,7 @@ constructor(
                             currentEnd =
                                 lastPanelRect.bottom,
                             allowedEnd =
-                                captureHeight
+                                height.toFloat()
                         )
 
                     val newCenterX =
@@ -304,8 +288,7 @@ constructor(
                                 height.coerceAtLeast(1)
                         ).coerceIn(
                             0f,
-                            CaptureAreaConfig
-                                .BOTTOM_FRACTION
+                                1f
                         )
 
                     watermarkSettings =

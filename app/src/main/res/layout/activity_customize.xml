@@ -340,6 +340,11 @@
                     android:id="@+id/showNoteSwitch"
                     style="@style/CustomizeSwitch"
                     android:text="Note" />
+                <TextView style="@style/CustomizeLabel" android:text="Saving" />
+                <androidx.appcompat.widget.SwitchCompat
+                    android:id="@+id/keepOriginalSwitch"
+                    style="@style/CustomizeSwitch"
+                    android:text="Also save a photo without the card" />
                 <TextView
                     android:id="@+id/resetPositionButton"
                     android:layout_width="wrap_content"

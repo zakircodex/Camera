@@ -7,12 +7,14 @@ import android.graphics.Canvas
 import android.graphics.Matrix
 import androidx.exifinterface.media.ExifInterface
 import java.io.File
-import kotlin.math.max
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
+/**
+ * Puts the watermark on a photo at the camera's full resolution. The picture
+ * itself is not filtered, sharpened, recoloured or made smaller.
+ */
 object WatermarkProcessor {
-
-    private const val MAX_IMAGE_DIMENSION = 3264
 
     fun createWatermarkedBitmap(
         context: Context,
@@ -20,178 +22,92 @@ object WatermarkProcessor {
         data: WatermarkData,
         settings: WatermarkSettings
     ): Bitmap {
-        val decoded = decodeSampledBitmap(sourceFile)
-        val oriented = applyExifOrientation(decoded, sourceFile)
-
-        if (oriented !== decoded) {
-            decoded.recycle()
+        val photo = try {
+            openPhoto(sourceFile, sampleSize = 1)
+        } catch (_: OutOfMemoryError) {
+            // Only a phone without enough free memory gets a smaller photo.
+            openPhoto(sourceFile, sampleSize = 2)
         }
-
-        // Crop first so color processing touches fewer pixels and saves faster.
-        val cropped = cropToFinalPortraitFrame(oriented)
-        if (cropped !== oriented) {
-            oriented.recycle()
-        }
-
-        /*
-         * Keep the camera's original captured colours.
-         *
-         * The previous implementation applied extra saturation,
-         * contrast and a warm/red colour matrix here. On some phones
-         * that made the saved JPEG look noticeably reddish compared
-         * with the live camera preview.
-         *
-         * We only make a mutable ARGB copy so the watermark can be
-         * drawn. No colour, saturation, warmth or contrast filter is
-         * applied to the photo pixels.
-         */
-        val finalPhoto =
-            cropped.copy(
-                Bitmap.Config.ARGB_8888,
-                true
-            ) ?: error(
-                "Could not prepare captured photo."
-            )
-
-        cropped.recycle()
-
-        val logo = LogoStore.load(
-            context,
-            data.profile.logoFile
-        )
 
         WatermarkRenderer.draw(
-            canvas = Canvas(finalPhoto),
-            outputWidth = finalPhoto.width.toFloat(),
-            outputHeight = finalPhoto.height.toFloat(),
-            logo = logo,
+            canvas = Canvas(photo),
+            outputWidth = photo.width.toFloat(),
+            outputHeight = photo.height.toFloat(),
+            logo = LogoStore.load(context, data.profile.logoFile),
             data = data,
-            settings = CaptureAreaConfig.toCaptureAreaSettings(settings),
-            backgroundBitmap = finalPhoto
+            settings = settings,
+            backgroundBitmap = photo
         )
 
-        logo.recycle()
-        return finalPhoto
+        return photo
     }
 
-    private fun cropToFinalPortraitFrame(source: Bitmap): Bitmap {
-        val usableHeight =
-            (source.height * CaptureAreaConfig.BOTTOM_FRACTION)
-                .roundToInt()
-                .coerceIn(1, source.height)
+    /** Upright, 3:4 and ready to be drawn on. */
+    private fun openPhoto(sourceFile: File, sampleSize: Int): Bitmap {
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+            inMutable = true
+        }
+        val decoded = sourceFile.inputStream().use {
+            BitmapFactory.decodeStream(it, null, options)
+        } ?: error("Captured photo could not be opened.")
 
-        val vertical =
-            if (usableHeight < source.height) {
-                Bitmap.createBitmap(
-                    source,
-                    0,
-                    0,
-                    source.width,
-                    usableHeight
-                )
+        val matrix = orientationMatrix(sourceFile)
+        val sideways = matrix.isSideways()
+
+        // Rotating and cropping in one step needs one copy instead of two.
+        val uprightWidth = if (sideways) decoded.height else decoded.width
+        val uprightHeight = if (sideways) decoded.width else decoded.height
+        val ratio = uprightWidth.toFloat() / uprightHeight
+
+        var width = uprightWidth
+        var height = uprightHeight
+        // Sensors are not always exactly 3:4; keep differences below 1 %.
+        if (abs(ratio / CaptureAreaConfig.RATIO - 1f) > 0.01f) {
+            if (ratio > CaptureAreaConfig.RATIO) {
+                width = (uprightHeight * CaptureAreaConfig.RATIO).roundToInt()
             } else {
-                source
+                height = (uprightWidth / CaptureAreaConfig.RATIO).roundToInt()
             }
-
-        val desiredRatio =
-            CaptureAreaConfig.FINAL_ASPECT_WIDTH /
-                CaptureAreaConfig.FINAL_ASPECT_HEIGHT
-
-        val currentRatio =
-            vertical.width.toFloat() /
-                vertical.height.toFloat()
-
-        val finalPhoto = when {
-            currentRatio > desiredRatio -> {
-                val targetWidth =
-                    (vertical.height * desiredRatio)
-                        .roundToInt()
-                        .coerceIn(1, vertical.width)
-
-                val left =
-                    (vertical.width - targetWidth) / 2
-
-                Bitmap.createBitmap(
-                    vertical,
-                    left,
-                    0,
-                    targetWidth,
-                    vertical.height
-                )
-            }
-
-            currentRatio < desiredRatio -> {
-                val targetHeight =
-                    (vertical.width / desiredRatio)
-                        .roundToInt()
-                        .coerceIn(1, vertical.height)
-
-                val top =
-                    (vertical.height - targetHeight) / 2
-
-                Bitmap.createBitmap(
-                    vertical,
-                    0,
-                    top,
-                    vertical.width,
-                    targetHeight
-                )
-            }
-
-            else -> vertical
         }
 
-        if (
-            finalPhoto !== vertical &&
-            vertical !== source
-        ) {
-            vertical.recycle()
-        }
+        val sourceWidth = if (sideways) height else width
+        val sourceHeight = if (sideways) width else height
 
-        return finalPhoto
-    }
-
-    private fun decodeSampledBitmap(sourceFile: File): Bitmap {
-        val bounds = BitmapFactory.Options().apply {
-            inJustDecodeBounds = true
-        }
-
-        BitmapFactory.decodeFile(sourceFile.absolutePath, bounds)
-
-        require(bounds.outWidth > 0 && bounds.outHeight > 0) {
-            "Captured photo could not be decoded."
-        }
-
-        var sampleSize = 1
-        val longestSide = max(bounds.outWidth, bounds.outHeight)
-
-        while (longestSide / sampleSize > MAX_IMAGE_DIMENSION) {
-            sampleSize *= 2
-        }
-
-        return BitmapFactory.decodeFile(
-            sourceFile.absolutePath,
-            BitmapFactory.Options().apply {
-                inSampleSize = sampleSize
-                inPreferredConfig = Bitmap.Config.ARGB_8888
-            }
-        ) ?: error("Captured photo could not be opened.")
-    }
-
-    private fun applyExifOrientation(
-        source: Bitmap,
-        sourceFile: File
-    ): Bitmap {
-        val orientation = ExifInterface(
-            sourceFile.absolutePath
-        ).getAttributeInt(
-            ExifInterface.TAG_ORIENTATION,
-            ExifInterface.ORIENTATION_NORMAL
+        val upright = Bitmap.createBitmap(
+            decoded,
+            (decoded.width - sourceWidth) / 2,
+            (decoded.height - sourceHeight) / 2,
+            sourceWidth,
+            sourceHeight,
+            matrix,
+            false
         )
+        if (upright !== decoded) decoded.recycle()
+        if (upright.isMutable) return upright
 
+        val mutable = upright.copy(Bitmap.Config.ARGB_8888, true)
+            ?: error("Could not prepare captured photo.")
+        upright.recycle()
+        return mutable
+    }
+
+    private fun Matrix.isSideways(): Boolean {
+        val values = FloatArray(9)
+        getValues(values)
+        return abs(values[Matrix.MSCALE_X]) < 0.5f
+    }
+
+    private fun orientationMatrix(sourceFile: File): Matrix {
         val matrix = Matrix()
 
-        when (orientation) {
+        when (
+            ExifInterface(sourceFile.absolutePath).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL
+            )
+        ) {
             ExifInterface.ORIENTATION_FLIP_HORIZONTAL ->
                 matrix.setScale(-1f, 1f)
 
@@ -220,18 +136,6 @@ object WatermarkProcessor {
                 matrix.setRotate(-90f)
         }
 
-        if (matrix.isIdentity) {
-            return source
-        }
-
-        return Bitmap.createBitmap(
-            source,
-            0,
-            0,
-            source.width,
-            source.height,
-            matrix,
-            true
-        )
+        return matrix
     }
 }

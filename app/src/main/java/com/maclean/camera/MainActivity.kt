@@ -32,6 +32,8 @@ import android.widget.ImageView
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.annotation.RequiresApi
+import androidx.camera.core.AspectRatio
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.FocusMeteringAction
@@ -40,6 +42,9 @@ import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.core.UseCaseGroup
 import androidx.camera.core.ViewPort
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FallbackStrategy
 import androidx.camera.video.FileOutputOptions
@@ -56,6 +61,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.exifinterface.media.ExifInterface
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -1035,8 +1041,20 @@ class MainActivity : AppCompatActivity() {
                 ?.rotation
                 ?: Surface.ROTATION_0
 
+        // Preview and photo show the same full 3:4 picture.
+        val pictureShape =
+            AspectRatioStrategy
+                .RATIO_4_3_FALLBACK_AUTO_STRATEGY
+
         val preview =
             Preview.Builder()
+                .setResolutionSelector(
+                    ResolutionSelector.Builder()
+                        .setAspectRatioStrategy(
+                            pictureShape
+                        )
+                        .build()
+                )
                 .setTargetRotation(
                     rotation
                 )
@@ -1068,10 +1086,21 @@ class MainActivity : AppCompatActivity() {
                     ImageCapture.Builder()
                         .setCaptureMode(
                             ImageCapture
-                                .CAPTURE_MODE_MINIMIZE_LATENCY
+                                .CAPTURE_MODE_MAXIMIZE_QUALITY
+                        )
+                        .setResolutionSelector(
+                            ResolutionSelector.Builder()
+                                .setAspectRatioStrategy(
+                                    pictureShape
+                                )
+                                .setResolutionStrategy(
+                                    ResolutionStrategy
+                                        .HIGHEST_AVAILABLE_STRATEGY
+                                )
+                                .build()
                         )
                         .setJpegQuality(
-                            96
+                            100
                         )
                         .setTargetRotation(
                             rotation
@@ -1125,6 +1154,9 @@ class MainActivity : AppCompatActivity() {
                         .setQualitySelector(
                             qualitySelector
                         )
+                        .setAspectRatio(
+                            AspectRatio.RATIO_4_3
+                        )
                         .build()
 
                 val newVideoCapture =
@@ -1137,22 +1169,21 @@ class MainActivity : AppCompatActivity() {
                         }
 
                 /**
-                 * The video stream is normally portrait 9:16.
-                 * A 45:64 top-aligned viewport keeps its upper 80%
-                 * and excludes the lower non-capture area.
+                 * Same 3:4 picture as in photo mode. If a phone only records
+                 * 16:9, the middle of it is used.
                  */
                 val videoViewPort =
                     ViewPort.Builder(
                         Rational(
                             CaptureAreaConfig
-                                .VIDEO_VIEWPORT_WIDTH,
+                                .ASPECT_WIDTH,
                             CaptureAreaConfig
-                                .VIDEO_VIEWPORT_HEIGHT
+                                .ASPECT_HEIGHT
                         ),
                         rotation
                     )
                         .setScaleType(
-                            ViewPort.FILL_START
+                            ViewPort.FILL_CENTER
                         )
                         .build()
 
@@ -1472,7 +1503,8 @@ class MainActivity : AppCompatActivity() {
                         finishPhotoUi()
 
                         showStatus(
-                            "Photo captured."
+                            "Saving photo...",
+                            0L
                         )
 
                         processAndSavePhoto(
@@ -1544,11 +1576,10 @@ class MainActivity : AppCompatActivity() {
                             )
 
                     val savedUri =
-                        saveBitmapToGallery(
+                        savePhoto(
                             bitmap,
+                            tempPhoto,
                             data
-                                .capturedAtMillis,
-                            data.profile.site
                         )
 
                     lastSavedMediaUri =
@@ -1576,8 +1607,9 @@ class MainActivity : AppCompatActivity() {
                     }
 
                 } catch (
-                    error: Exception
+                    error: Throwable
                 ) {
+                    // Throwable: a full memory is not an Exception.
                     tempPhoto.delete()
 
                     runOnUiThreadIfActive {
@@ -2098,152 +2130,47 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun saveBitmapToGallery(
+    /** Saves the photo with its card, and the camera's own file if wanted. */
+    private fun savePhoto(
         bitmap: Bitmap,
-        capturedAtMillis: Long,
-        site: String
+        cameraFile: File,
+        data: WatermarkData
     ): Uri {
-        val fileName =
+        val name =
             SimpleDateFormat(
-                "'Maclean_'yyyyMMdd_HHmmss_SSS'.jpg'",
+                "'Maclean_'yyyyMMdd_HHmmss_SSS",
                 Locale.US
             ).format(
                 Date(
-                    capturedAtMillis
+                    data.capturedAtMillis
                 )
             )
 
-        return if (
-            Build.VERSION.SDK_INT >=
-            Build.VERSION_CODES.Q
-        ) {
-            val values =
-                ContentValues().apply {
-                    put(
-                        MediaStore.Images
-                            .Media
-                            .DISPLAY_NAME,
-                        fileName
-                    )
-
-                    put(
-                        MediaStore.Images
-                            .Media
-                            .MIME_TYPE,
-                        "image/jpeg"
-                    )
-
-                    put(
-                        MediaStore.Images
-                            .Media
-                            .RELATIVE_PATH,
-                        "${Environment.DIRECTORY_PICTURES}/${albumPath(site)}"
-                    )
-
-                    put(
-                        MediaStore.Images
-                            .Media
-                            .IS_PENDING,
-                        1
-                    )
-                }
-
-            val uri =
-                contentResolver.insert(
-                    MediaStore.Images
-                        .Media
-                        .EXTERNAL_CONTENT_URI,
-                    values
-                ) ?: error(
-                    "Gallery could not create image."
-                )
-
-            try {
-                contentResolver
-                    .openOutputStream(uri)
-                    ?.use { output ->
-
-                        if (
-                            !bitmap.compress(
-                                Bitmap
-                                    .CompressFormat
-                                    .JPEG,
-                                95,
-                                output
-                            )
-                        ) {
-                            error(
-                                "JPEG encoding failed."
-                            )
-                        }
-                    } ?: error(
-                    "Gallery output could not be opened."
-                )
-
-                contentResolver.update(
-                    uri,
-                    ContentValues().apply {
-                        put(
-                            MediaStore.Images
-                                .Media
-                                .IS_PENDING,
-                            0
-                        )
-                    },
-                    null,
-                    null
-                )
-
-                uri
-
-            } catch (
-                error: Exception
-            ) {
-                contentResolver.delete(
-                    uri,
-                    null,
-                    null
-                )
-
-                throw error
-            }
-
-        } else {
-            @Suppress("DEPRECATION")
-            val directory =
-                File(
-                    Environment
-                        .getExternalStoragePublicDirectory(
-                            Environment
-                                .DIRECTORY_PICTURES
-                        ),
-                    albumPath(site)
-                )
-
-            if (
-                !directory.exists() &&
-                !directory.mkdirs()
-            ) {
-                error(
-                    "Photo folder could not be created."
+        if (data.profile.keepOriginal) {
+            // Copied byte for byte: exactly what the camera delivered.
+            savePhotoFile(
+                "${name}_original.jpg",
+                data.profile.site
+            ) { target ->
+                cameraFile.copyTo(
+                    target,
+                    overwrite = true
                 )
             }
+        }
 
-            val file =
-                File(
-                    directory,
-                    fileName
-                )
-
-            FileOutputStream(file)
+        return savePhotoFile(
+            "$name.jpg",
+            data.profile.site
+        ) { target ->
+            FileOutputStream(target)
                 .use { output ->
-
                     if (
                         !bitmap.compress(
                             Bitmap
                                 .CompressFormat
                                 .JPEG,
-                            95,
+                            100,
                             output
                         )
                     ) {
@@ -2253,10 +2180,165 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-            scanLegacyMediaFile(
-                file,
-                "image/jpeg"
+            // A photo without these details is still a good photo.
+            runCatching {
+                PhotoDetails.copy(
+                    source =
+                        ExifInterface(
+                            cameraFile
+                        ),
+                    target =
+                        ExifInterface(
+                            target
+                        ),
+                    data = data
+                )
+            }
+        }
+    }
+
+    /** [write] fills a private file, which is then copied to the gallery. */
+    private fun savePhotoFile(
+        fileName: String,
+        site: String,
+        write: (File) -> Unit
+    ): Uri {
+        val finished =
+            File.createTempFile(
+                "maclean_finished_",
+                ".jpg",
+                cacheDir
             )
+
+        try {
+            write(finished)
+
+            return if (
+                Build.VERSION.SDK_INT >=
+                Build.VERSION_CODES.Q
+            ) {
+                insertPhoto(
+                    finished,
+                    fileName,
+                    site
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                val directory =
+                    File(
+                        Environment
+                            .getExternalStoragePublicDirectory(
+                                Environment
+                                    .DIRECTORY_PICTURES
+                            ),
+                        albumPath(site)
+                    )
+
+                if (
+                    !directory.exists() &&
+                    !directory.mkdirs()
+                ) {
+                    error(
+                        "Photo folder could not be created."
+                    )
+                }
+
+                val file =
+                    File(
+                        directory,
+                        fileName
+                    )
+
+                finished.copyTo(file)
+
+                scanLegacyMediaFile(
+                    file,
+                    "image/jpeg"
+                )
+            }
+
+        } finally {
+            finished.delete()
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun insertPhoto(
+        source: File,
+        fileName: String,
+        site: String
+    ): Uri {
+        val uri =
+            contentResolver.insert(
+                MediaStore.Images
+                    .Media
+                    .EXTERNAL_CONTENT_URI,
+                ContentValues().apply {
+                    put(
+                        MediaStore.MediaColumns
+                            .DISPLAY_NAME,
+                        fileName
+                    )
+
+                    put(
+                        MediaStore.MediaColumns
+                            .MIME_TYPE,
+                        "image/jpeg"
+                    )
+
+                    put(
+                        MediaStore.MediaColumns
+                            .RELATIVE_PATH,
+                        "${Environment.DIRECTORY_PICTURES}/${albumPath(site)}"
+                    )
+
+                    put(
+                        MediaStore.MediaColumns
+                            .IS_PENDING,
+                        1
+                    )
+                }
+            ) ?: error(
+                "Gallery could not create image."
+            )
+
+        try {
+            contentResolver
+                .openOutputStream(uri)
+                ?.use { output ->
+                    source.inputStream()
+                        .use {
+                            it.copyTo(output)
+                        }
+                } ?: error(
+                "Gallery output could not be opened."
+            )
+
+            contentResolver.update(
+                uri,
+                ContentValues().apply {
+                    put(
+                        MediaStore.MediaColumns
+                            .IS_PENDING,
+                        0
+                    )
+                },
+                null,
+                null
+            )
+
+            return uri
+
+        } catch (
+            error: Exception
+        ) {
+            contentResolver.delete(
+                uri,
+                null,
+                null
+            )
+
+            throw error
         }
     }
 
@@ -2788,29 +2870,13 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    /** A small copy of what the camera sees, without the control area. */
+    /** A small copy of what the camera sees. */
     private fun currentPreviewPicture():
         Bitmap? {
         return runCatching {
             val full =
                 cameraPreview.bitmap
                     ?: return null
-
-            val height =
-                CaptureAreaConfig
-                    .captureHeight(
-                        full.height.toFloat()
-                    )
-                    .toInt()
-
-            val visible =
-                Bitmap.createBitmap(
-                    full,
-                    0,
-                    0,
-                    full.width,
-                    height
-                )
 
             val width =
                 minOf(
@@ -2819,9 +2885,9 @@ class MainActivity : AppCompatActivity() {
                 )
 
             Bitmap.createScaledBitmap(
-                visible,
+                full,
                 width,
-                height * width /
+                full.height * width /
                     full.width,
                 true
             )

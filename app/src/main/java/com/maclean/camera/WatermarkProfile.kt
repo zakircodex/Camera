@@ -36,7 +36,9 @@ data class WatermarkProfile(
     val showTime: Boolean = true,
     val showAddress: Boolean = true,
     val showGps: Boolean = false,
-    val showNote: Boolean = true
+    val showNote: Boolean = true,
+    /** Also keep the untouched camera file, without the watermark. */
+    val keepOriginal: Boolean = false
 ) {
 
     fun toJson(): String =
@@ -60,6 +62,7 @@ data class WatermarkProfile(
             .put("showAddress", showAddress)
             .put("showGps", showGps)
             .put("showNote", showNote)
+            .put("keepOriginal", keepOriginal)
             .toString()
 
     companion object {
@@ -90,7 +93,9 @@ data class WatermarkProfile(
                 showTime = json.optBoolean("showTime", base.showTime),
                 showAddress = json.optBoolean("showAddress", base.showAddress),
                 showGps = json.optBoolean("showGps", base.showGps),
-                showNote = json.optBoolean("showNote", base.showNote)
+                showNote = json.optBoolean("showNote", base.showNote),
+                keepOriginal =
+                    json.optBoolean("keepOriginal", base.keepOriginal)
             )
         }
     }

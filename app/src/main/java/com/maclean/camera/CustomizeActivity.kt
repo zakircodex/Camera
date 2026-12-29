@@ -248,6 +248,9 @@ class CustomizeActivity : AppCompatActivity() {
         }
         toggle(R.id.showGpsSwitch, draft.showGps) { copy(showGps = it) }
         toggle(R.id.showNoteSwitch, draft.showNote) { copy(showNote = it) }
+        toggle(R.id.keepOriginalSwitch, draft.keepOriginal) {
+            copy(keepOriginal = it)
+        }
         toggle(R.id.glassSwitch, draft.glassBackground) {
             copy(glassBackground = it)
         }

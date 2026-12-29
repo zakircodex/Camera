@@ -182,8 +182,7 @@ class VideoWatermarkEffect(
     }
 
     /**
-     * frame.cropRect already contains the top-aligned CameraX ViewPort crop,
-     * so the watermark is laid out on the complete cropped frame.
+     * frame.cropRect already contains the 3:4 CameraX ViewPort crop, so the watermark is laid out on the complete cropped frame.
      */
     private fun currentCard(
         width: Int,
@@ -252,11 +251,7 @@ class VideoWatermarkEffect(
                 height.toFloat(),
             logo = currentLogo,
             data = data,
-            settings =
-                CaptureAreaConfig
-                    .toCaptureAreaSettings(
-                        settings
-                    )
+            settings = settings
         )
 
         card = target

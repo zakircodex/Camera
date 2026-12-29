@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<com.maclean.camera.CameraScreenLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/rootContainer"
     android:layout_width="match_parent"
@@ -7,42 +7,52 @@
     android:background="@color/black"
     android:keepScreenOn="true">
 
-    <androidx.camera.view.PreviewView
-        android:id="@+id/cameraPreview"
+    <!-- Exactly what is saved: the full 3:4 picture of the camera. -->
+    <FrameLayout
+        android:id="@+id/captureFrame"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:clickable="true"
-        android:focusable="true"
-        app:implementationMode="compatible"
-        app:scaleType="fillCenter" />
+        android:layout_height="match_parent">
+
+        <androidx.camera.view.PreviewView
+            android:id="@+id/cameraPreview"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clickable="true"
+            android:focusable="true"
+            app:implementationMode="compatible"
+            app:scaleType="fillCenter" />
+
+        <View
+            android:id="@+id/shutterFlashView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:alpha="0"
+            android:background="@color/white"
+            android:clickable="false"
+            android:focusable="false" />
+
+        <!-- Drag this watermark to move it; pinch it to resize it. -->
+        <com.maclean.camera.WatermarkOverlayView
+            android:id="@+id/watermarkOverlay"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clickable="true"
+            android:focusable="true" />
+
+        <View
+            android:id="@+id/focusRing"
+            android:layout_width="64dp"
+            android:layout_height="64dp"
+            android:background="@drawable/bg_focus_ring"
+            android:visibility="gone" />
+
+    </FrameLayout>
 
     <View
-        android:id="@+id/shutterFlashView"
+        android:id="@+id/controlArea"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:alpha="0"
-        android:background="@color/white"
-        android:clickable="false"
-        android:focusable="false" />
-
-    <!-- Drag this watermark to move it; pinch it to resize it. -->
-    <com.maclean.camera.WatermarkOverlayView
-        android:id="@+id/watermarkOverlay"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:clickable="true"
-        android:focusable="true" />
-
-    <!--
-        White area = excluded from the final photo.
-        This overlay exists only in the app UI.
-    -->
-    <com.maclean.camera.CaptureBoundaryOverlayView
-        android:id="@+id/captureBoundaryOverlay"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:clickable="false"
-        android:focusable="false" />
+        android:background="@color/white" />
 
     <LinearLayout
         android:layout_width="wrap_content"
@@ -130,13 +140,6 @@
         android:paddingBottom="7dp"
         android:textColor="@color/white"
         android:textSize="11sp"
-        android:visibility="gone" />
-
-    <View
-        android:id="@+id/focusRing"
-        android:layout_width="64dp"
-        android:layout_height="64dp"
-        android:background="@drawable/bg_focus_ring"
         android:visibility="gone" />
 
     <LinearLayout
@@ -282,4 +285,4 @@
 
     </LinearLayout>
 
-</FrameLayout>
+</com.maclean.camera.CameraScreenLayout>

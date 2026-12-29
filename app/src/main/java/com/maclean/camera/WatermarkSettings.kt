@@ -4,7 +4,7 @@ package com.maclean.camera
 data class WatermarkSettings(
     val scale: Float = 1f,
     val centerX: Float = 0.5f,
-    val centerY: Float = CaptureAreaConfig.BOTTOM_FRACTION
+    val centerY: Float = 1f
 ) {
     companion object {
         const val MIN_SCALE = 0.50f
