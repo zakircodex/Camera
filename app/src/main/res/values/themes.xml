@@ -16,7 +16,7 @@
 
         <!-- App window -->
         <item name="android:windowActionModeOverlay">true</item>
-        <item name="android:fontFamily">sans</item>
+        <item name="android:fontFamily">sans-serif</item>
 
     </style>
 

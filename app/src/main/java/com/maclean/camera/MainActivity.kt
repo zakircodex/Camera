@@ -10,7 +10,6 @@ import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
-import android.graphics.drawable.ColorDrawable
 import android.media.MediaMetadataRetriever
 import android.media.MediaScannerConnection
 import android.net.Uri
@@ -28,15 +27,11 @@ import android.view.ScaleGestureDetector
 import android.view.Surface
 import android.view.View
 import android.view.ViewConfiguration
-import android.view.ViewGroup
-import android.view.WindowManager
-import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.widget.SwitchCompat
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.FocusMeteringAction
@@ -85,25 +80,7 @@ class MainActivity : AppCompatActivity() {
             1002
 
         private const val PREFS_NAME =
-            "maclean_camera_preferences"
-
-        private const val KEY_USER_NAME =
-            "user_name"
-
-        private const val KEY_WORK_AREA =
-            "work_area"
-
-        private const val KEY_WATERMARK_SCALE =
-            "watermark_scale"
-
-        private const val KEY_WATERMARK_CENTER_X =
-            "watermark_center_x"
-
-        private const val KEY_WATERMARK_CENTER_Y =
-            "watermark_center_y"
-
-        private const val KEY_WATERMARK_BACKGROUND =
-            "watermark_background"
+            WatermarkStore.PREFS_NAME
 
         private const val KEY_LAST_MEDIA_URI =
             "last_media_uri"
@@ -114,9 +91,6 @@ class MainActivity : AppCompatActivity() {
         private const val MAX_PENDING_PHOTO_PROCESSES =
             2
 
-
-        private const val PRIVACY_POLICY_URL =
-            "https://macleancamera.blogspot.com/p/privacy-policy-maclean-camera.html"
     }
 
     private enum class CaptureMode {
@@ -135,6 +109,15 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var settingsButton:
         ImageButton
+
+    private lateinit var siteButton:
+        View
+
+    private lateinit var siteText:
+        TextView
+
+    private lateinit var purposeText:
+        TextView
 
     private lateinit var switchCameraButton:
         ImageButton
@@ -213,6 +196,12 @@ class MainActivity : AppCompatActivity() {
 
     private var currentLocationInfo =
         LocationInfo()
+
+    private var profile =
+        WatermarkProfile()
+
+    private var logoFileInUse:
+        String? = null
 
     private var watermarkSettings =
         WatermarkSettings()
@@ -322,8 +311,14 @@ class MainActivity : AppCompatActivity() {
         locationService =
             LocationService(this)
 
+        profile =
+            WatermarkStore.loadProfile(this)
+
         watermarkSettings =
-            loadWatermarkSettings()
+            WatermarkStore.loadSettings(
+                this,
+                profile.template
+            )
 
         videoEffectThread =
             HandlerThread(
@@ -402,6 +397,21 @@ class MainActivity : AppCompatActivity() {
         settingsButton =
             findViewById(
                 R.id.settingsButton
+            )
+
+        siteButton =
+            findViewById(
+                R.id.siteButton
+            )
+
+        siteText =
+            findViewById(
+                R.id.siteText
+            )
+
+        purposeText =
+            findViewById(
+                R.id.purposeText
             )
 
         switchCameraButton =
@@ -494,7 +504,13 @@ class MainActivity : AppCompatActivity() {
         }
 
         settingsButton.setOnClickListener {
-            showDetailsDialog()
+            openCustomize(
+                CustomizeActivity.TAB_COMPANY
+            )
+        }
+
+        siteButton.setOnClickListener {
+            showPurposeDialog()
         }
 
         switchCameraButton
@@ -1309,6 +1325,7 @@ class MainActivity : AppCompatActivity() {
                 }
             )
         updateCaptureButtonAvailability()
+        updateWatermarkPreview()
     }
 
     private fun loadCurrentLocation() {
@@ -1351,24 +1368,14 @@ class MainActivity : AppCompatActivity() {
         capturedAtMillis: Long
     ): WatermarkData {
         return WatermarkData(
-            userName =
-                getSavedName(),
-            workArea =
-                getSavedWorkArea(),
-            area =
-                currentLocationInfo
-                    .area,
-            city =
-                currentLocationInfo
-                    .city,
-            state =
-                currentLocationInfo
-                    .state,
-            country =
-                currentLocationInfo
-                    .country,
+            profile = profile,
+            location =
+                currentLocationInfo,
             capturedAtMillis =
-                capturedAtMillis
+                capturedAtMillis,
+            showSeconds =
+                captureMode ==
+                    CaptureMode.VIDEO
         )
     }
 
@@ -1540,7 +1547,8 @@ class MainActivity : AppCompatActivity() {
                         saveBitmapToGallery(
                             bitmap,
                             data
-                                .capturedAtMillis
+                                .capturedAtMillis,
+                            data.profile.site
                         )
 
                     lastSavedMediaUri =
@@ -1711,7 +1719,7 @@ class MainActivity : AppCompatActivity() {
                                 MediaStore.Video
                                     .Media
                                     .RELATIVE_PATH,
-                                "${Environment.DIRECTORY_MOVIES}/MacleanCamera"
+                                "${Environment.DIRECTORY_MOVIES}/${albumPath(profile.site)}"
                             )
                         }
 
@@ -1739,7 +1747,7 @@ class MainActivity : AppCompatActivity() {
                                     Environment
                                         .DIRECTORY_MOVIES
                                 ),
-                            "MacleanCamera"
+                            albumPath(profile.site)
                         )
 
                     if (
@@ -1802,14 +1810,9 @@ class MainActivity : AppCompatActivity() {
                                         .recordedDurationNanos /
                                         1_000_000_000L
 
-                                recordingTimeText.text =
-                                    "REC " +
-                                        String.format(
-                                            Locale.US,
-                                            "%02d:%02d",
-                                            seconds / 60,
-                                            seconds % 60
-                                        )
+                                showRecordingTime(
+                                    seconds
+                                )
                             }
                         }
 
@@ -1973,6 +1976,24 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun showRecordingTime(
+        seconds: Long
+    ) {
+        recordingTimeText.text =
+            String.format(
+                Locale.US,
+                "%02d:%02d",
+                seconds / 60,
+                seconds % 60
+            )
+
+        // The red dot blinks once per second.
+        recordingTimeText
+            .compoundDrawablesRelative[0]
+            ?.level =
+            (seconds % 2).toInt()
+    }
+
     private fun setRecordingUi(
         recording: Boolean
     ) {
@@ -1982,6 +2003,26 @@ class MainActivity : AppCompatActivity() {
         settingsButton.isEnabled =
             !recording
 
+        siteButton.isEnabled =
+            !recording
+
+        val sideAlpha =
+            if (recording) {
+                0.4f
+            } else {
+                1f
+            }
+
+        settingsButton.alpha =
+            sideAlpha
+
+        switchCameraButton.alpha =
+            sideAlpha
+
+        /**
+         * The place is fixed while recording, otherwise the picture on the
+         * screen would no longer match the video.
+         */
         watermarkOverlay.isEnabled =
             !recording
 
@@ -2001,8 +2042,7 @@ class MainActivity : AppCompatActivity() {
             modeContainer.visibility =
                 View.GONE
 
-            recordingTimeText.text =
-                "REC 00:00"
+            showRecordingTime(0L)
 
             recordingTimeText.visibility =
                 View.VISIBLE
@@ -2032,9 +2072,36 @@ class MainActivity : AppCompatActivity() {
         updateCaptureButtonAvailability()
     }
 
+    /** Every site gets its own folder inside MacleanCamera. */
+    private fun albumPath(
+        site: String
+    ): String {
+        val folder =
+            site.replace(
+                Regex(
+                    "[\\\\/:*?\"<>|\\p{Cntrl}]"
+                ),
+                " "
+            )
+                .replace(
+                    Regex("\\s+"),
+                    " "
+                )
+                .trim(' ', '.')
+
+        return if (
+            folder.isEmpty()
+        ) {
+            "MacleanCamera"
+        } else {
+            "MacleanCamera/$folder"
+        }
+    }
+
     private fun saveBitmapToGallery(
         bitmap: Bitmap,
-        capturedAtMillis: Long
+        capturedAtMillis: Long,
+        site: String
     ): Uri {
         val fileName =
             SimpleDateFormat(
@@ -2070,7 +2137,7 @@ class MainActivity : AppCompatActivity() {
                         MediaStore.Images
                             .Media
                             .RELATIVE_PATH,
-                        "${Environment.DIRECTORY_PICTURES}/MacleanCamera"
+                        "${Environment.DIRECTORY_PICTURES}/${albumPath(site)}"
                     )
 
                     put(
@@ -2150,7 +2217,7 @@ class MainActivity : AppCompatActivity() {
                             Environment
                                 .DIRECTORY_PICTURES
                         ),
-                    "MacleanCamera"
+                    albumPath(site)
                 )
 
             if (
@@ -2656,322 +2723,173 @@ class MainActivity : AppCompatActivity() {
                 )
     }
 
-    private fun showDetailsDialog() {
-        val view =
-            layoutInflater.inflate(
-                R.layout.dialog_details,
-                null,
-                false
+    /** Picks up what was changed on the Customise screen. */
+    private fun applyProfile(
+        newProfile: WatermarkProfile
+    ) {
+        profile =
+            newProfile
+
+        watermarkSettings =
+            WatermarkStore.loadSettings(
+                this,
+                newProfile.template
             )
 
-        val nameInput =
-            view.findViewById<EditText>(
-                R.id.nameInput
-            )
+        if (
+            logoFileInUse !=
+            newProfile.logoFile
+        ) {
+            logoFileInUse =
+                newProfile.logoFile
 
-        val workAreaInput =
-            view.findViewById<EditText>(
-                R.id.workAreaInput
-            )
-
-        val backgroundSwitch =
-            view.findViewById<SwitchCompat>(
-                R.id.watermarkBackgroundSwitch
-            )
-
-        val resetButton =
-            view.findViewById<TextView>(
-                R.id.resetWatermarkButton
-            )
-
-
-        val privacyPolicyButton =
-            view.findViewById<TextView>(
-                R.id.privacyPolicyButton
-            )
-
-        val removeButton =
-            view.findViewById<TextView>(
-                R.id.removeDetailsButton
-            )
-
-        val cancelButton =
-            view.findViewById<TextView>(
-                R.id.cancelDetailsButton
-            )
-
-        val saveButton =
-            view.findViewById<TextView>(
-                R.id.saveDetailsButton
-            )
-
-        nameInput.setText(
-            getSavedName()
-        )
-
-        workAreaInput.setText(
-            getSavedWorkArea()
-        )
-
-        backgroundSwitch.isChecked =
-            watermarkSettings
-                .backgroundEnabled
-
-        val dialog =
-            AlertDialog.Builder(this)
-                .setView(view)
-                .create()
-
-        dialog.window
-            ?.setBackgroundDrawable(
-                ColorDrawable(
-                    Color.TRANSPARENT
+            watermarkOverlay.setLogo(
+                LogoStore.load(
+                    this,
+                    newProfile.logoFile
                 )
             )
-
-        dialog.setOnShowListener {
-            dialog.window
-                ?.setBackgroundDrawable(
-                    ColorDrawable(
-                        Color.TRANSPARENT
-                    )
-                )
-
-            dialog.window
-                ?.setSoftInputMode(
-                    WindowManager
-                        .LayoutParams
-                        .SOFT_INPUT_ADJUST_RESIZE
-                )
-
-            dialog.window
-                ?.attributes =
-                dialog.window
-                    ?.attributes
-                    ?.apply {
-                        dimAmount =
-                            0.38f
-                    }
-
-            dialog.window
-                ?.addFlags(
-                    WindowManager
-                        .LayoutParams
-                        .FLAG_DIM_BEHIND
-                )
-
-            dialog.window
-                ?.setLayout(
-                    (
-                        resources
-                            .displayMetrics
-                            .widthPixels *
-                            0.90f
-                    ).toInt(),
-                    ViewGroup
-                        .LayoutParams
-                        .WRAP_CONTENT
-                )
         }
 
-        resetButton
-            .setOnClickListener {
-                watermarkSettings =
-                    WatermarkSettings()
-
-                backgroundSwitch
-                    .isChecked =
-                    watermarkSettings
-                        .backgroundEnabled
-
-                persistWatermarkSettings()
-                updateWatermarkPreview()
-
-                showStatus(
-                    "Watermark reset."
-                )
+        siteText.text =
+            newProfile.site.ifBlank {
+                "Add a site"
             }
 
-        privacyPolicyButton
-            .setOnClickListener {
-                try {
-                    startActivity(
-                        Intent(
-                            Intent.ACTION_VIEW,
-                            Uri.parse(
-                                PRIVACY_POLICY_URL
-                            )
-                        )
-                    )
-                } catch (
-                    _: ActivityNotFoundException
-                ) {
-                    showStatus(
-                        "No browser app found."
-                    )
-                } catch (
-                    _: Exception
-                ) {
-                    showStatus(
-                        "Unable to open privacy policy."
-                    )
-                }
+        purposeText.text =
+            newProfile.purpose.ifBlank {
+                "Choose a reason"
             }
 
-        removeButton
-            .setOnClickListener {
+        videoWatermarkEffect
+            .refreshSnapshot()
 
-                getSharedPreferences(
-                    PREFS_NAME,
-                    MODE_PRIVATE
-                ).edit()
-                    .remove(
-                        KEY_USER_NAME
-                    )
-                    .remove(
-                        KEY_WORK_AREA
-                    )
-                    .apply()
-
-                updateWatermarkPreview()
-                dialog.dismiss()
-            }
-
-        cancelButton
-            .setOnClickListener {
-                dialog.dismiss()
-            }
-
-        saveButton
-            .setOnClickListener {
-
-                getSharedPreferences(
-                    PREFS_NAME,
-                    MODE_PRIVATE
-                ).edit()
-                    .putString(
-                        KEY_USER_NAME,
-                        nameInput.text
-                            .toString()
-                            .trim()
-                    )
-                    .putString(
-                        KEY_WORK_AREA,
-                        workAreaInput.text
-                            .toString()
-                            .trim()
-                    )
-                    .apply()
-
-                watermarkSettings =
-                    watermarkSettings.copy(
-                        backgroundEnabled =
-                            backgroundSwitch
-                                .isChecked
-                    )
-
-                persistWatermarkSettings()
-                updateWatermarkPreview()
-                dialog.dismiss()
-            }
-
-        dialog.show()
+        updateWatermarkPreview()
     }
 
-    private fun getSavedName():
-        String {
+    private fun openCustomize(
+        tab: Int
+    ) {
+        if (
+            activeRecording != null
+        ) {
+            return
+        }
 
-        return getSharedPreferences(
-            PREFS_NAME,
-            MODE_PRIVATE
-        ).getString(
-            KEY_USER_NAME,
-            ""
-        ).orEmpty()
-            .trim()
-    }
+        persistWatermarkSettings()
 
-    private fun getSavedWorkArea():
-        String {
-
-        return getSharedPreferences(
-            PREFS_NAME,
-            MODE_PRIVATE
-        ).getString(
-            KEY_WORK_AREA,
-            ""
-        ).orEmpty()
-            .trim()
-    }
-
-    private fun loadWatermarkSettings():
-        WatermarkSettings {
-        val preferences =
-            getSharedPreferences(
-                PREFS_NAME,
-                MODE_PRIVATE
-            )
-
-        return WatermarkSettings(
-            scale =
-                preferences.getFloat(
-                    KEY_WATERMARK_SCALE,
-                    WatermarkSettings
-                        .DEFAULT_SCALE
-                ).coerceIn(
-                    WatermarkSettings.MIN_SCALE,
-                    WatermarkSettings.MAX_SCALE
-                ),
-            centerX =
-                preferences.getFloat(
-                    KEY_WATERMARK_CENTER_X,
-                    WatermarkSettings
-                        .DEFAULT_CENTER_X
-                ).coerceIn(
-                    0f,
-                    1f
-                ),
-            centerY =
-                preferences.getFloat(
-                    KEY_WATERMARK_CENTER_Y,
-                    WatermarkSettings
-                        .DEFAULT_CENTER_Y
-                ).coerceIn(
-                    0f,
-                    CaptureAreaConfig
-                        .BOTTOM_FRACTION
-                ),
-            backgroundEnabled =
-                preferences.getBoolean(
-                    KEY_WATERMARK_BACKGROUND,
-                    true
-                )
+        CustomizeActivity.open(
+            context = this,
+            tab = tab,
+            picture =
+                currentPreviewPicture(),
+            location =
+                currentLocationInfo
         )
+    }
+
+    /** A small copy of what the camera sees, without the control area. */
+    private fun currentPreviewPicture():
+        Bitmap? {
+        return runCatching {
+            val full =
+                cameraPreview.bitmap
+                    ?: return null
+
+            val height =
+                CaptureAreaConfig
+                    .captureHeight(
+                        full.height.toFloat()
+                    )
+                    .toInt()
+
+            val visible =
+                Bitmap.createBitmap(
+                    full,
+                    0,
+                    0,
+                    full.width,
+                    height
+                )
+
+            val width =
+                minOf(
+                    720,
+                    full.width
+                )
+
+            Bitmap.createScaledBitmap(
+                visible,
+                width,
+                height * width /
+                    full.width,
+                true
+            )
+        }.getOrNull()
+    }
+
+    private fun showPurposeDialog() {
+        if (
+            activeRecording != null
+        ) {
+            return
+        }
+
+        val purposes =
+            CustomizeActivity.PURPOSES
+
+        AlertDialog.Builder(this)
+            .setTitle(
+                "Why is this photo taken?"
+            )
+            .setSingleChoiceItems(
+                purposes.toTypedArray(),
+                purposes.indexOf(
+                    profile.purpose
+                )
+            ) { dialog, index ->
+
+                val changed =
+                    profile.copy(
+                        purpose =
+                            purposes[index]
+                    )
+
+                persistWatermarkSettings()
+
+                WatermarkStore.saveProfile(
+                    this,
+                    changed
+                )
+
+                applyProfile(changed)
+                dialog.dismiss()
+            }
+            .setPositiveButton(
+                "Change site"
+            ) { _, _ ->
+                openCustomize(
+                    CustomizeActivity.TAB_SITE
+                )
+            }
+            .setNegativeButton(
+                "Cancel",
+                null
+            )
+            .show()
     }
 
     private fun persistWatermarkSettings() {
-        getSharedPreferences(
-            PREFS_NAME,
-            MODE_PRIVATE
-        ).edit()
-            .putFloat(
-                KEY_WATERMARK_SCALE,
-                watermarkSettings.scale
+        mainHandler
+            .removeCallbacks(
+                saveWatermarkRunnable
             )
-            .putFloat(
-                KEY_WATERMARK_CENTER_X,
-                watermarkSettings.centerX
-            )
-            .putFloat(
-                KEY_WATERMARK_CENTER_Y,
-                watermarkSettings.centerY
-            )
-            .putBoolean(
-                KEY_WATERMARK_BACKGROUND,
-                watermarkSettings
-                    .backgroundEnabled
-            )
-            .apply()
+
+        WatermarkStore.saveSettings(
+            this,
+            profile.template,
+            watermarkSettings
+        )
     }
 
     private fun showStatus(
@@ -3152,6 +3070,11 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+
+        applyProfile(
+            WatermarkStore.loadProfile(this)
+        )
+
         startClock()
     }
 

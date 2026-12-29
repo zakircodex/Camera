@@ -2,9 +2,10 @@ package com.maclean.camera
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
+import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.os.Handler
 import androidx.camera.core.CameraEffect
@@ -12,7 +13,7 @@ import androidx.camera.effects.Frame
 import androidx.camera.effects.OverlayEffect
 
 class VideoWatermarkEffect(
-    context: Context,
+    private val context: Context,
     handler: Handler,
     private val dataProvider:
         () -> WatermarkData,
@@ -31,14 +32,6 @@ class VideoWatermarkEffect(
             onError(throwable)
         }
 
-    private val logo: Bitmap =
-        BitmapFactory.decodeResource(
-            context.resources,
-            R.drawable.company_logo
-        ) ?: error(
-            "company_logo.png was not found."
-        )
-
     @Volatile
     private var dataSnapshot =
         dataProvider()
@@ -46,6 +39,29 @@ class VideoWatermarkEffect(
     @Volatile
     private var settingsSnapshot =
         settingsProvider()
+
+    /**
+     * The card is painted once per second into this bitmap, and the bitmap
+     * is copied to every frame. Laying the text out again for all 30 frames
+     * of a second would make long recordings stutter.
+     */
+    private var card: Bitmap? =
+        null
+
+    private var cardKey: Any? =
+        null
+
+    private val cardPaint =
+        Paint(
+            Paint.FILTER_BITMAP_FLAG
+        )
+
+    @Volatile
+    private var logo: Bitmap =
+        LogoStore.load(
+            context,
+            dataSnapshot.profile.logoFile
+        )
 
     init {
         effect.setOnDrawListener {
@@ -59,8 +75,22 @@ class VideoWatermarkEffect(
      * rather than on every video frame.
      */
     fun refreshSnapshot() {
-        dataSnapshot =
+        val newData =
             dataProvider()
+
+        if (
+            newData.profile.logoFile !=
+            dataSnapshot.profile.logoFile
+        ) {
+            logo =
+                LogoStore.load(
+                    context,
+                    newData.profile.logoFile
+                )
+        }
+
+        dataSnapshot =
+            newData
 
         settingsSnapshot =
             settingsProvider()
@@ -125,31 +155,14 @@ class VideoWatermarkEffect(
                     transform
                 )
 
-                WatermarkRenderer.draw(
-                    canvas = canvas,
-                    outputWidth =
-                        outputWidth,
-                    /**
-                     * frame.cropRect already contains the top-aligned
-                     * CameraX ViewPort crop. Use the complete cropped
-                     * frame height here; applying 80% again would
-                     * double-crop the watermark coordinate space.
-                     */
-                    outputHeight =
-                        fullOutputHeight,
-                    logo = logo,
-                    data =
-                        dataSnapshot.copy(
-                            capturedAtMillis =
-                                System.currentTimeMillis()
-                        ),
-                    settings =
-                        CaptureAreaConfig
-                            .toCaptureAreaSettings(
-                                settingsSnapshot
-                            ),
-                    backgroundBitmap =
-                        null
+                canvas.drawBitmap(
+                    currentCard(
+                        outputWidth.toInt(),
+                        fullOutputHeight.toInt()
+                    ),
+                    0f,
+                    0f,
+                    cardPaint
                 )
 
             } finally {
@@ -166,6 +179,90 @@ class VideoWatermarkEffect(
             onError(error)
             false
         }
+    }
+
+    /**
+     * frame.cropRect already contains the top-aligned CameraX ViewPort crop,
+     * so the watermark is laid out on the complete cropped frame.
+     */
+    private fun currentCard(
+        width: Int,
+        height: Int
+    ): Bitmap {
+        val second =
+            System.currentTimeMillis() /
+                1000L
+
+        val data =
+            dataSnapshot.copy(
+                capturedAtMillis =
+                    second * 1000L,
+                showSeconds = true
+            )
+
+        val settings =
+            settingsSnapshot
+
+        val currentLogo =
+            logo
+
+        val key =
+            listOf(
+                data,
+                settings,
+                currentLogo,
+                width,
+                height
+            )
+
+        val existing =
+            card
+
+        if (
+            existing != null &&
+            key == cardKey
+        ) {
+            return existing
+        }
+
+        val target =
+            if (
+                existing != null &&
+                existing.width == width &&
+                existing.height == height
+            ) {
+                existing.apply {
+                    eraseColor(
+                        Color.TRANSPARENT
+                    )
+                }
+            } else {
+                Bitmap.createBitmap(
+                    width,
+                    height,
+                    Bitmap.Config.ARGB_8888
+                )
+            }
+
+        WatermarkRenderer.draw(
+            canvas = Canvas(target),
+            outputWidth =
+                width.toFloat(),
+            outputHeight =
+                height.toFloat(),
+            logo = currentLogo,
+            data = data,
+            settings =
+                CaptureAreaConfig
+                    .toCaptureAreaSettings(
+                        settings
+                    )
+        )
+
+        card = target
+        cardKey = key
+
+        return target
     }
 
     private fun createFinalToBufferMatrix(
@@ -297,9 +394,5 @@ class VideoWatermarkEffect(
     override fun close() {
         effect.clearOnDrawListener()
         effect.close()
-
-        if (!logo.isRecycled) {
-            logo.recycle()
-        }
     }
 }

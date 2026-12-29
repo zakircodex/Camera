@@ -1,11 +1,9 @@
 package com.maclean.camera
 
 data class WatermarkData(
-    val userName: String,
-    val workArea: String,
-    val area: String,
-    val city: String,
-    val state: String,
-    val country: String,
-    val capturedAtMillis: Long
+    val profile: WatermarkProfile,
+    val location: LocationInfo,
+    val capturedAtMillis: Long,
+    /** Videos show a running clock with seconds. */
+    val showSeconds: Boolean = false
 )

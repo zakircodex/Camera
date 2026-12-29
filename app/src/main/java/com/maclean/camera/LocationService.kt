@@ -34,8 +34,7 @@ class LocationService(
                 resolveAddress(
                     latitude = location.latitude,
                     longitude = location.longitude,
-                    onSuccess = onSuccess,
-                    onFailure = onFailure
+                    onSuccess = onSuccess
                 )
             } else {
                 fetchLastKnownLocation(onSuccess, onFailure)
@@ -64,8 +63,7 @@ class LocationService(
                     resolveAddress(
                         latitude = location.latitude,
                         longitude = location.longitude,
-                        onSuccess = onSuccess,
-                        onFailure = onFailure
+                        onSuccess = onSuccess
                     )
                 } else {
                     onFailure("Turn on GPS and tap the location status to retry.")
@@ -80,11 +78,14 @@ class LocationService(
     private fun resolveAddress(
         latitude: Double,
         longitude: Double,
-        onSuccess: (LocationInfo) -> Unit,
-        onFailure: (String) -> Unit
+        onSuccess: (LocationInfo) -> Unit
     ) {
+        // Without an address the coordinates can still be shown.
+        val coordinatesOnly =
+            LocationInfo(latitude = latitude, longitude = longitude)
+
         if (!Geocoder.isPresent()) {
-            onFailure("Address service is unavailable on this phone.")
+            onSuccess(coordinatesOnly)
             return
         }
 
@@ -96,18 +97,17 @@ class LocationService(
                     ?.firstOrNull()
 
                 if (address == null) {
-                    mainHandler.post {
-                        onFailure("Address was not found for the current location.")
-                    }
+                    mainHandler.post { onSuccess(coordinatesOnly) }
                     return@Thread
                 }
 
-                val info = createLocationInfo(address)
+                val info = createLocationInfo(address).copy(
+                    latitude = latitude,
+                    longitude = longitude
+                )
                 mainHandler.post { onSuccess(info) }
-            } catch (error: Exception) {
-                mainHandler.post {
-                    onFailure(error.message ?: "Unable to resolve address.")
-                }
+            } catch (_: Exception) {
+                mainHandler.post { onSuccess(coordinatesOnly) }
             }
         }.start()
     }

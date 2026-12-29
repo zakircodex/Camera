@@ -2,7 +2,6 @@ package com.maclean.camera
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.RectF
 import android.util.AttributeSet
@@ -24,20 +23,13 @@ constructor(
         ((WatermarkSettings) -> Unit)? =
         null
 
-    private val logo: Bitmap =
-        BitmapFactory.decodeResource(
-            resources,
-            R.drawable.company_logo
-        )
+    private var logo: Bitmap? =
+        null
 
     private var watermarkData =
         WatermarkData(
-            userName = "",
-            workArea = "",
-            area = "",
-            city = "",
-            state = "",
-            country = "",
+            profile = WatermarkProfile(),
+            location = LocationInfo(),
             capturedAtMillis =
                 System.currentTimeMillis()
         )
@@ -89,7 +81,9 @@ constructor(
                                 detector.scaleFactor
                         ).coerceIn(
                             WatermarkSettings.MIN_SCALE,
-                            WatermarkSettings.MAX_SCALE
+                            WatermarkSettings.maxScale(
+                                watermarkData.profile.template
+                            )
                         )
 
                     watermarkSettings =
@@ -111,6 +105,13 @@ constructor(
 
         importantForAccessibility =
             IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
+    fun setLogo(
+        newLogo: Bitmap
+    ) {
+        logo = newLogo
+        invalidate()
     }
 
     fun setWatermarkData(
@@ -137,6 +138,9 @@ constructor(
     ) {
         super.onDraw(canvas)
 
+        val currentLogo =
+            logo ?: return
+
         val captureHeight =
             CaptureAreaConfig
                 .captureHeight(
@@ -150,7 +154,7 @@ constructor(
                     width.toFloat(),
                 outputHeight =
                     captureHeight,
-                logo = logo,
+                logo = currentLogo,
                 data = watermarkData,
                 settings =
                     CaptureAreaConfig
@@ -164,6 +168,10 @@ constructor(
     override fun onTouchEvent(
         event: MotionEvent
     ): Boolean {
+        if (!isEnabled) {
+            return false
+        }
+
         scaleDetector.onTouchEvent(
             event
         )
@@ -190,6 +198,32 @@ constructor(
                 }
 
                 dragging = true
+
+                /**
+                 * Start from where the watermark is really drawn. The saved
+                 * centre can lie outside the area it is allowed to cover.
+                 */
+                watermarkSettings =
+                    watermarkSettings.copy(
+                        centerX =
+                            (
+                                lastPanelRect.centerX() /
+                                    width.coerceAtLeast(1)
+                            ).coerceIn(
+                                0f,
+                                1f
+                            ),
+                        centerY =
+                            (
+                                lastPanelRect.centerY() /
+                                    height.coerceAtLeast(1)
+                            ).coerceIn(
+                                0f,
+                                CaptureAreaConfig
+                                    .BOTTOM_FRACTION
+                            )
+                    )
+
                 lastTouchX = event.x
                 lastTouchY = event.y
 
@@ -356,10 +390,6 @@ constructor(
     override fun onDetachedFromWindow() {
         onSettingsChanged =
             null
-
-        if (!logo.isRecycled) {
-            logo.recycle()
-        }
 
         super.onDetachedFromWindow()
     }

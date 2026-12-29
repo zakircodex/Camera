@@ -7,4 +7,10 @@
     <color name="black">#000000</color>
     <color name="overlay_black">#B3000000</color>
     <color name="watermark_blue">#E803528B</color>
+
+    <!-- Customise and crop screens -->
+    <color name="ink">#10202E</color>
+    <color name="ink_soft">#52626F</color>
+    <color name="line">#D5DDE3</color>
+    <color name="line_strong">#8C9AA5</color>
 </resources>

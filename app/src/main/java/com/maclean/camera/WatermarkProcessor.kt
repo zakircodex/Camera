@@ -55,10 +55,10 @@ object WatermarkProcessor {
 
         cropped.recycle()
 
-        val logo = BitmapFactory.decodeResource(
-            context.resources,
-            R.drawable.company_logo
-        ) ?: error("company_logo.png was not found.")
+        val logo = LogoStore.load(
+            context,
+            data.profile.logoFile
+        )
 
         WatermarkRenderer.draw(
             canvas = Canvas(finalPhoto),
