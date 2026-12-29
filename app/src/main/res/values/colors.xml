@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="maclean_blue">#03528B</color>
+    <color name="maclean_dark_blue">#004B86</color>
+    <color name="maclean_navy">#002F57</color>
+    <color name="white">#FFFFFF</color>
+    <color name="black">#000000</color>
+    <color name="overlay_black">#B3000000</color>
+    <color name="watermark_blue">#E803528B</color>
+</resources>
