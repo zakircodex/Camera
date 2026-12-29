@@ -39,11 +39,11 @@
             android:clickable="true"
             android:focusable="true" />
 
-        <View
-            android:id="@+id/focusRing"
-            android:layout_width="64dp"
-            android:layout_height="64dp"
-            android:background="@drawable/bg_focus_ring"
+        <!-- Focus frame and brightness scale; lets every touch through. -->
+        <com.maclean.camera.FocusBrightnessView
+            android:id="@+id/focusView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
             android:visibility="gone" />
 
     </FrameLayout>

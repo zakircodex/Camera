@@ -20,6 +20,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.provider.MediaStore
+import android.util.Log
 import android.util.Rational
 import android.util.Size
 import android.view.MotionEvent
@@ -36,6 +37,7 @@ import androidx.annotation.RequiresApi
 import androidx.camera.core.AspectRatio
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.CameraState
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
@@ -85,6 +87,9 @@ class MainActivity : AppCompatActivity() {
         private const val AUDIO_PERMISSION_REQUEST_CODE =
             1002
 
+        private const val LOG_TAG =
+            "MacleanCamera"
+
         private const val PREFS_NAME =
             WatermarkStore.PREFS_NAME
 
@@ -97,6 +102,21 @@ class MainActivity : AppCompatActivity() {
         private const val MAX_PENDING_PHOTO_PROCESSES =
             2
 
+    }
+
+    /**
+     * Video settings from best to simplest. Front cameras often support fewer
+     * sizes than back cameras, so the next one is tried when one fails.
+     */
+    private enum class VideoSetup(
+        val fullPicture: Boolean,
+        val anyQuality: Boolean,
+        val smallPreview: Boolean
+    ) {
+        BEST(true, false, false),
+        ANY_SHAPE(false, false, false),
+        ANY_QUALITY(false, true, false),
+        SIMPLEST(false, true, true)
     }
 
     private enum class CaptureMode {
@@ -155,8 +175,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var captureInner:
         View
 
-    private lateinit var focusRing:
-        View
+    private lateinit var focusView:
+        FocusBrightnessView
 
     private lateinit var locationService:
         LocationService
@@ -241,6 +261,17 @@ class MainActivity : AppCompatActivity() {
 
     private var currentExposureIndex =
         0
+
+    /** Only the answer to the latest tap may turn the frame green. */
+    private var focusRequest =
+        0
+
+    /** First entry of [VideoSetup] that works, for the current camera. */
+    private var videoSetupIndex =
+        0
+
+    private var touchDownX =
+        0f
 
     private var touchDownY =
         0f
@@ -470,9 +501,9 @@ class MainActivity : AppCompatActivity() {
                 R.id.captureInner
             )
 
-        focusRing =
+        focusView =
             findViewById(
-                R.id.focusRing
+                R.id.focusView
             )
     }
 
@@ -647,6 +678,9 @@ class MainActivity : AppCompatActivity() {
 
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    touchDownX =
+                        event.x
+
                     touchDownY =
                         event.y
 
@@ -752,7 +786,7 @@ class MainActivity : AppCompatActivity() {
             (
                 normalized *
                     totalRange *
-                    0.35f
+                    0.8f
             ).roundToInt()
 
         val requestedIndex =
@@ -763,6 +797,14 @@ class MainActivity : AppCompatActivity() {
                 exposureMinIndex,
                 exposureMaxIndex
             )
+
+        focusView.showBrightness(
+            touchDownX,
+            touchDownY,
+            brightnessLevel(
+                requestedIndex
+            )
+        )
 
         if (
             requestedIndex ==
@@ -779,6 +821,23 @@ class MainActivity : AppCompatActivity() {
                 requestedIndex
             )
     }
+
+    /** -1 is the darkest setting, 0 is normal and 1 is the brightest. */
+    private fun brightnessLevel(
+        index: Int
+    ): Float =
+        when {
+            index > 0 ->
+                index.toFloat() /
+                    exposureMaxIndex
+
+            index < 0 ->
+                -index.toFloat() /
+                    exposureMinIndex
+
+            else ->
+                0f
+        }
 
     private fun focusAt(
         x: Float,
@@ -805,63 +864,58 @@ class MainActivity : AppCompatActivity() {
                             .FLAG_AE
                 )
                 .setAutoCancelDuration(
-                    3,
+                    5,
                     TimeUnit.SECONDS
                 )
                 .build()
 
-        camera.cameraControl
-            .startFocusAndMetering(
-                action
-            )
+        val request =
+            ++focusRequest
 
-        showFocusRing(
+        focusView.showFocusing(
             x,
-            y
+            y,
+            brightnessLevel(
+                currentExposureIndex
+            ),
+            canAdjust =
+                exposureMinIndex !=
+                    exposureMaxIndex
         )
-    }
 
-    private fun showFocusRing(
-        x: Float,
-        y: Float
-    ) {
-        val half =
-            focusRing.width
-                .takeIf {
-                    it > 0
+        val answer =
+            camera.cameraControl
+                .startFocusAndMetering(
+                    action
+                )
+
+        answer.addListener(
+            {
+                val sharp =
+                    runCatching {
+                        answer.get()
+                            .isFocusSuccessful
+                    }.getOrDefault(false)
+
+                if (
+                    sharp &&
+                    request == focusRequest &&
+                    !isDestroyed
+                ) {
+                    focusView.showFocused()
                 }
-                ?.div(2f)
-                ?: 32f
-
-        focusRing.x =
-            x - half
-
-        focusRing.y =
-            y - half
-
-        focusRing.alpha =
-            1f
-
-        focusRing.visibility =
-            View.VISIBLE
-
-        focusRing.animate()
-            .cancel()
-
-        focusRing.animate()
-            .alpha(0f)
-            .setStartDelay(550L)
-            .setDuration(350L)
-            .withEndAction {
-                focusRing.visibility =
-                    View.GONE
-            }
-            .start()
+            },
+            ContextCompat
+                .getMainExecutor(this)
+        )
     }
 
     private fun configureExposure(
         camera: Camera
     ) {
+        focusRequest++
+        focusView.hideNow()
+
         val state =
             camera.cameraInfo
                 .exposureState
@@ -1026,6 +1080,95 @@ class MainActivity : AppCompatActivity() {
 
     private fun bindCurrentCameraMode():
         Boolean {
+        if (
+            captureMode ==
+            CaptureMode.PHOTO
+        ) {
+            return bindCamera(
+                VideoSetup.BEST
+            )
+        }
+
+        val setups =
+            VideoSetup.entries
+
+        while (
+            videoSetupIndex <
+            setups.size
+        ) {
+            if (
+                bindCamera(
+                    setups[videoSetupIndex]
+                )
+            ) {
+                return true
+            }
+
+            videoSetupIndex++
+        }
+
+        videoSetupIndex =
+            0
+
+        return false
+    }
+
+    /**
+     * Some phones accept a video setting and report only later that the
+     * camera cannot deliver it.
+     */
+    private fun watchVideoErrors(
+        camera: Camera
+    ) {
+        val state =
+            camera.cameraInfo
+                .cameraState
+
+        state.removeObservers(this)
+
+        if (
+            captureMode !=
+            CaptureMode.VIDEO
+        ) {
+            return
+        }
+
+        state.observe(this) { value ->
+            if (
+                value.error?.code ==
+                CameraState.ERROR_STREAM_CONFIG &&
+                camera === activeCamera &&
+                activeRecording == null &&
+                videoSetupIndex <
+                VideoSetup.entries
+                    .lastIndex
+            ) {
+                Log.w(
+                    LOG_TAG,
+                    "Video setup $videoSetupIndex was refused",
+                    value.error?.cause
+                )
+
+                state.removeObservers(this)
+                videoSetupIndex++
+
+                mainHandler.post {
+                    if (
+                        !isDestroyed &&
+                        captureMode ==
+                        CaptureMode.VIDEO &&
+                        activeRecording == null
+                    ) {
+                        bindCurrentCameraMode()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun bindCamera(
+        videoSetup: VideoSetup
+    ): Boolean {
         val provider =
             cameraProvider ?: return false
 
@@ -1053,6 +1196,20 @@ class MainActivity : AppCompatActivity() {
                         .setAspectRatioStrategy(
                             pictureShape
                         )
+                        .apply {
+                            if (
+                                videoSetup
+                                    .smallPreview
+                            ) {
+                                setResolutionStrategy(
+                                    ResolutionStrategy(
+                                        Size(640, 480),
+                                        ResolutionStrategy
+                                            .FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER
+                                    )
+                                )
+                            }
+                        }
                         .build()
                 )
                 .setTargetRotation(
@@ -1136,7 +1293,13 @@ class MainActivity : AppCompatActivity() {
                     .refreshSnapshot()
 
                 val qualitySelector =
-                    QualitySelector
+                    if (
+                        videoSetup.anyQuality
+                    ) {
+                        QualitySelector.from(
+                            Quality.HIGHEST
+                        )
+                    } else QualitySelector
                         .fromOrderedList(
                             listOf(
                                 Quality.FHD,
@@ -1154,9 +1317,27 @@ class MainActivity : AppCompatActivity() {
                         .setQualitySelector(
                             qualitySelector
                         )
-                        .setAspectRatio(
-                            AspectRatio.RATIO_4_3
-                        )
+                        .apply {
+                            if (
+                                videoSetup
+                                    .fullPicture
+                            ) {
+                                setAspectRatio(
+                                    AspectRatio
+                                        .RATIO_4_3
+                                )
+                            }
+
+                            if (
+                                videoSetup
+                                    .anyQuality
+                            ) {
+                                setVideoCapabilitiesSource(
+                                    Recorder
+                                        .VIDEO_CAPABILITIES_SOURCE_CODEC_CAPABILITIES
+                                )
+                            }
+                        }
                         .build()
 
                 val newVideoCapture =
@@ -1226,14 +1407,21 @@ class MainActivity : AppCompatActivity() {
 
             activeCamera?.let {
                 configureExposure(it)
+                watchVideoErrors(it)
             }
 
             updateCaptureButtonAvailability()
             true
 
         } catch (
-            _: Exception
+            error: Exception
         ) {
+            Log.w(
+                LOG_TAG,
+                "Camera $lensFacing, $captureMode, $videoSetup failed",
+                error
+            )
+
             provider.unbindAll()
 
             activeCamera =
@@ -2703,12 +2891,18 @@ class MainActivity : AppCompatActivity() {
             lensFacing =
                 newLens
 
+            videoSetupIndex =
+                0
+
             flashEnabled =
                 false
 
             if (!bindCurrentCameraMode()) {
                 lensFacing =
                     previousLens
+
+                videoSetupIndex =
+                    0
 
                 bindCurrentCameraMode()
 
