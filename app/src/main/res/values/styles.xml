@@ -8,6 +8,7 @@
         <item name="colorPrimaryDark">@color/maclean_dark_blue</item>
         <item name="colorAccent">@color/maclean_blue</item>
         <item name="android:windowBackground">@color/white</item>
+        <item name="alertDialogTheme">@style/MacleanAlert</item>
         <item name="android:fontFamily">sans-serif</item>
     </style>
 
@@ -70,6 +71,35 @@
         <item name="android:textColor">@color/chip_text_dark</item>
         <item name="android:textSize">15sp</item>
         <item name="android:fontFamily">sans-serif-medium</item>
+    </style>
+
+    <!-- Light message boxes with buttons that can be read in dark mode too. -->
+    <style name="MacleanAlert" parent="ThemeOverlay.AppCompat.Dialog.Alert">
+        <item name="colorPrimary">@color/maclean_blue</item>
+        <item name="colorAccent">@color/maclean_blue</item>
+        <item name="android:windowBackground">@drawable/bg_alert</item>
+        <item name="android:textColorPrimary">@color/ink</item>
+        <item name="android:textColorSecondary">#3C4C59</item>
+        <item name="buttonBarPositiveButtonStyle">@style/MacleanAlertButton</item>
+        <item name="buttonBarNegativeButtonStyle">@style/MacleanAlertButton</item>
+    </style>
+
+    <style name="MacleanAlertButton"
+        parent="Widget.AppCompat.Button.ButtonBar.AlertDialog">
+        <item name="android:textColor">@color/maclean_blue</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:minHeight">48dp</item>
+    </style>
+
+    <style name="MacleanSheet" parent="Theme.AppCompat.Light.Dialog">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="windowNoTitle">true</item>
+        <item name="android:windowIsFloating">true</item>
+        <item name="android:backgroundDimAmount">0.55</item>
+        <item name="android:windowAnimationStyle">@android:style/Animation.InputMethod</item>
     </style>
 
 </resources>

@@ -34,6 +34,8 @@ class FocusBrightnessView @JvmOverloads constructor(
     private var ringVisible = false
     private var ringScale = 1f
     private var focused = false
+    private var failed = false
+    private var message = ""
 
     /** -1 is darkest, 0 is normal, 1 is brightest. */
     private var level = 0f
@@ -60,8 +62,7 @@ class FocusBrightnessView @JvmOverloads constructor(
 
     private val hide = Runnable {
         animate().alpha(0f).setDuration(250L).withEndAction {
-            visibility = GONE
-            ringVisible = false
+            hideNow()
         }.start()
     }
 
@@ -76,24 +77,46 @@ class FocusBrightnessView @JvmOverloads constructor(
         pointY = y
         ringVisible = true
         focused = false
+        failed = false
+        message = ""
         level = brightness
         scaleVisible = canAdjust
 
+        // The frame keeps breathing until the camera has an answer.
         zoomIn?.cancel()
-        zoomIn = ValueAnimator.ofFloat(1.35f, 1f).apply {
-            duration = 200L
+        zoomIn = ValueAnimator.ofFloat(1.3f, 1f).apply {
+            duration = 420L
+            repeatMode = ValueAnimator.REVERSE
+            repeatCount = ValueAnimator.INFINITE
             addUpdateListener {
                 ringScale = it.animatedValue as Float
                 invalidate()
             }
             start()
         }
-        keepVisible()
+        keepVisible(SEARCH_MILLIS)
     }
 
-    fun showFocused() {
+    fun showFocused() = finishSearch(sharp = true, text = "")
+
+    fun showNotFocused() =
+        finishSearch(sharp = false, text = "Not sharp")
+
+    /** Front cameras often cannot focus; only the light is set there. */
+    fun showFixedFocus() = finishSearch(sharp = null, text = "Fixed focus")
+
+    /** The picture changed after it was sharp, so the green is taken back. */
+    fun showFocusLost() {
+        if (focused) finishSearch(sharp = null, text = "")
+    }
+
+    private fun finishSearch(sharp: Boolean?, text: String) {
         if (!ringVisible) return
-        focused = true
+        zoomIn?.cancel()
+        ringScale = 1f
+        focused = sharp == true
+        failed = sharp == false
+        message = text
         keepVisible()
     }
 
@@ -105,7 +128,9 @@ class FocusBrightnessView @JvmOverloads constructor(
         }
         level = brightness
         scaleVisible = true
-        keepVisible()
+        keepVisible(
+            if (zoomIn?.isRunning == true) SEARCH_MILLIS else VISIBLE_MILLIS
+        )
     }
 
     fun hideNow() {
@@ -116,13 +141,13 @@ class FocusBrightnessView @JvmOverloads constructor(
         visibility = GONE
     }
 
-    private fun keepVisible() {
+    private fun keepVisible(millis: Long = VISIBLE_MILLIS) {
         removeCallbacks(hide)
         animate().cancel()
         alpha = 1f
         visibility = VISIBLE
         invalidate()
-        postDelayed(hide, VISIBLE_MILLIS)
+        postDelayed(hide, millis)
     }
 
     override fun onDetachedFromWindow() {
@@ -135,12 +160,17 @@ class FocusBrightnessView @JvmOverloads constructor(
         super.onDraw(canvas)
         if (ringVisible) drawRing(canvas)
         if (scaleVisible) drawScale(canvas)
+        if (ringVisible && message.isNotEmpty()) drawMessage(canvas)
     }
 
     private fun drawRing(canvas: Canvas) {
         val half = ringSize / 2f * ringScale
         val radius = 10f * density
-        ringPaint.color = if (focused) GREEN else Color.WHITE
+        ringPaint.color = when {
+            focused -> GREEN
+            failed -> ORANGE
+            else -> Color.WHITE
+        }
 
         canvas.drawRoundRect(
             RectF(pointX - half, pointY - half, pointX + half, pointY + half),
@@ -159,6 +189,28 @@ class FocusBrightnessView @JvmOverloads constructor(
                 pointX + size, pointY - size * 0.7f, ringPaint
             )
         }
+    }
+
+    private fun drawMessage(canvas: Canvas) {
+        val boxWidth = labelText.measureText(message) + 20f * density
+        val left = (pointX - boxWidth / 2f)
+            .coerceIn(8f * density, max(8f * density, width - boxWidth - 8f * density))
+        val below = pointY + ringSize / 2f + 12f * density
+        val top =
+            if (below + 30f * density < height) {
+                below
+            } else {
+                pointY - ringSize / 2f - 42f * density
+            }
+        val box = RectF(left, top, left + boxWidth, top + 30f * density)
+
+        canvas.drawRoundRect(box, 6f * density, 6f * density, labelFill)
+        canvas.drawText(
+            message,
+            box.left + 10f * density,
+            box.centerY() - (labelText.ascent() + labelText.descent()) / 2f,
+            labelText
+        )
     }
 
     private fun drawScale(canvas: Canvas) {
@@ -242,6 +294,8 @@ class FocusBrightnessView @JvmOverloads constructor(
 
     private companion object {
         const val VISIBLE_MILLIS = 3000L
+        const val SEARCH_MILLIS = 6000L
+        val ORANGE = Color.rgb(255, 150, 60)
         val GREEN = Color.rgb(46, 230, 120)
         val YELLOW = Color.rgb(255, 208, 64)
     }

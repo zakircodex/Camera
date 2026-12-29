@@ -12,7 +12,7 @@ import kotlin.math.roundToInt
 
 /**
  * Puts the watermark on a photo at the camera's full resolution. The picture
- * itself is not filtered, sharpened, recoloured or made smaller.
+ * itself is not filtered, sharpened, recoloured or scaled down.
  */
 object WatermarkProcessor {
 
@@ -20,13 +20,15 @@ object WatermarkProcessor {
         context: Context,
         sourceFile: File,
         data: WatermarkData,
-        settings: WatermarkSettings
+        settings: WatermarkSettings,
+        /** Width divided by height of the picture on the screen. */
+        ratio: Float
     ): Bitmap {
         val photo = try {
-            openPhoto(sourceFile, sampleSize = 1)
+            openPhoto(sourceFile, sampleSize = 1, ratio)
         } catch (_: OutOfMemoryError) {
             // Only a phone without enough free memory gets a smaller photo.
-            openPhoto(sourceFile, sampleSize = 2)
+            openPhoto(sourceFile, sampleSize = 2, ratio)
         }
 
         WatermarkRenderer.draw(
@@ -42,8 +44,12 @@ object WatermarkProcessor {
         return photo
     }
 
-    /** Upright, 3:4 and ready to be drawn on. */
-    private fun openPhoto(sourceFile: File, sampleSize: Int): Bitmap {
+    /** Upright, in the shape shown on the screen, ready to be drawn on. */
+    private fun openPhoto(
+        sourceFile: File,
+        sampleSize: Int,
+        targetRatio: Float
+    ): Bitmap {
         val options = BitmapFactory.Options().apply {
             inSampleSize = sampleSize
             inPreferredConfig = Bitmap.Config.ARGB_8888
@@ -63,12 +69,12 @@ object WatermarkProcessor {
 
         var width = uprightWidth
         var height = uprightHeight
-        // Sensors are not always exactly 3:4; keep differences below 1 %.
-        if (abs(ratio / CaptureAreaConfig.RATIO - 1f) > 0.01f) {
-            if (ratio > CaptureAreaConfig.RATIO) {
-                width = (uprightHeight * CaptureAreaConfig.RATIO).roundToInt()
+        // Only the edges that were not on the screen are left out.
+        if (abs(ratio / targetRatio - 1f) > 0.005f) {
+            if (ratio > targetRatio) {
+                width = (uprightHeight * targetRatio).roundToInt()
             } else {
-                height = (uprightWidth / CaptureAreaConfig.RATIO).roundToInt()
+                height = (uprightWidth / targetRatio).roundToInt()
             }
         }
 

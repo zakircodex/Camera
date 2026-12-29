@@ -3,6 +3,7 @@ package com.maclean.camera
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -23,24 +24,33 @@ import android.provider.MediaStore
 import android.util.Log
 import android.util.Rational
 import android.util.Size
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.Surface
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewGroup
 import android.widget.ImageButton
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.annotation.RequiresApi
+import androidx.annotation.OptIn
+import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.AspectRatio
 import androidx.camera.core.Camera
+import androidx.camera.core.CameraEffect
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraState
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.MirrorMode
 import androidx.camera.core.Preview
 import androidx.camera.core.UseCaseGroup
 import androidx.camera.core.ViewPort
@@ -63,7 +73,9 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.doOnLayout
 import androidx.exifinterface.media.ExifInterface
+import androidx.lifecycle.Lifecycle
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -90,6 +102,9 @@ class MainActivity : AppCompatActivity() {
         private const val LOG_TAG =
             "MacleanCamera"
 
+        private const val VIDEO_START_LIMIT_MILLIS =
+            3500L
+
         private const val PREFS_NAME =
             WatermarkStore.PREFS_NAME
 
@@ -111,12 +126,15 @@ class MainActivity : AppCompatActivity() {
     private enum class VideoSetup(
         val fullPicture: Boolean,
         val anyQuality: Boolean,
-        val smallPreview: Boolean
+        val smallPreview: Boolean,
+        /** Screen and video use one camera stream: works on weak cameras. */
+        val sharedStream: Boolean
     ) {
-        BEST(true, false, false),
-        ANY_SHAPE(false, false, false),
-        ANY_QUALITY(false, true, false),
-        SIMPLEST(false, true, true)
+        BEST(true, false, false, false),
+        ANY_SHAPE(false, false, false, false),
+        SHARED(true, false, false, true),
+        SHARED_ANY_QUALITY(false, true, true, true),
+        SIMPLEST(false, true, true, false)
     }
 
     private enum class CaptureMode {
@@ -175,6 +193,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var captureInner:
         View
 
+    private lateinit var captureFrame:
+        View
+
     private lateinit var focusView:
         FocusBrightnessView
 
@@ -195,6 +216,13 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var zoomDetector:
         ScaleGestureDetector
+
+    /** Only created for cameras that need [VideoSetup.sharedStream]. */
+    private var sharedStreamEffect:
+        VideoWatermarkEffect? = null
+
+    private val videoProblems =
+        mutableListOf<String>()
 
     private var cameraProvider:
         ProcessCameraProvider? = null
@@ -262,7 +290,10 @@ class MainActivity : AppCompatActivity() {
     private var currentExposureIndex =
         0
 
-    /** Only the answer to the latest tap may turn the frame green. */
+    private lateinit var focusChecker:
+        FocusChecker
+
+    /** Only the answer to the latest tap counts. */
     private var focusRequest =
         0
 
@@ -370,25 +401,8 @@ class MainActivity : AppCompatActivity() {
             )
 
         videoWatermarkEffect =
-            VideoWatermarkEffect(
-                context = this,
-                handler =
-                    videoEffectHandler,
-                dataProvider = {
-                    createWatermarkData(
-                        System.currentTimeMillis()
-                    )
-                },
-                settingsProvider = {
-                    watermarkSettings
-                },
-                onError = {
-                    runOnUiThreadIfActive {
-                        showStatus(
-                            "Video watermark error."
-                        )
-                    }
-                }
+            createVideoEffect(
+                CameraEffect.VIDEO_CAPTURE
             )
 
         bindViews()
@@ -408,6 +422,45 @@ class MainActivity : AppCompatActivity() {
         }
 
         requestMissingPermissions()
+    }
+
+    private fun createVideoEffect(
+        targets: Int
+    ): VideoWatermarkEffect =
+        VideoWatermarkEffect(
+            context = this,
+            handler =
+                videoEffectHandler,
+            targets = targets,
+            dataProvider = {
+                createWatermarkData(
+                    System.currentTimeMillis()
+                )
+            },
+            settingsProvider = {
+                watermarkSettings
+            },
+            onError = { error ->
+                Log.w(
+                    LOG_TAG,
+                    "Video watermark error",
+                    error
+                )
+
+                runOnUiThreadIfActive {
+                    showStatus(
+                        "Video watermark error."
+                    )
+                }
+            }
+        )
+
+    private fun refreshVideoCard() {
+        videoWatermarkEffect
+            .refreshSnapshot()
+
+        sharedStreamEffect
+            ?.refreshSnapshot()
     }
 
     private fun bindViews() {
@@ -501,9 +554,29 @@ class MainActivity : AppCompatActivity() {
                 R.id.captureInner
             )
 
+        captureFrame =
+            findViewById(
+                R.id.captureFrame
+            )
+
         focusView =
             findViewById(
                 R.id.focusView
+            )
+
+        focusChecker =
+            FocusChecker(
+                previewView =
+                    cameraPreview,
+                onFocused = {
+                    focusView.showFocused()
+                },
+                onFailed = {
+                    focusView.showNotFocused()
+                },
+                onLost = {
+                    focusView.showFocusLost()
+                }
             )
     }
 
@@ -598,6 +671,9 @@ class MainActivity : AppCompatActivity() {
 
                 watermarkSettings =
                     changedSettings
+
+                sharedStreamEffect
+                    ?.refreshSnapshot()
 
                 mainHandler
                     .removeCallbacks(
@@ -816,6 +892,8 @@ class MainActivity : AppCompatActivity() {
         currentExposureIndex =
             requestedIndex
 
+        focusChecker.brightnessChanged()
+
         camera.cameraControl
             .setExposureCompensationIndex(
                 requestedIndex
@@ -864,7 +942,7 @@ class MainActivity : AppCompatActivity() {
                             .FLAG_AE
                 )
                 .setAutoCancelDuration(
-                    5,
+                    10,
                     TimeUnit.SECONDS
                 )
                 .build()
@@ -883,26 +961,48 @@ class MainActivity : AppCompatActivity() {
                     exposureMaxIndex
         )
 
+        val canFocus =
+            camera.cameraInfo
+                .isFocusMeteringSupported(
+                    FocusMeteringAction
+                        .Builder(
+                            point,
+                            FocusMeteringAction
+                                .FLAG_AF
+                        )
+                        .build()
+                )
+
         val answer =
             camera.cameraControl
                 .startFocusAndMetering(
                     action
                 )
 
+        if (!canFocus) {
+            // CameraX would call this a success, but nothing was focused.
+            focusChecker.stop()
+            focusView.showFixedFocus()
+            return
+        }
+
+        focusChecker.start(x, y)
+
         answer.addListener(
             {
-                val sharp =
+                val success =
                     runCatching {
                         answer.get()
                             .isFocusSuccessful
                     }.getOrDefault(false)
 
                 if (
-                    sharp &&
-                    request == focusRequest &&
-                    !isDestroyed
+                    request == focusRequest
                 ) {
-                    focusView.showFocused()
+                    focusChecker
+                        .cameraAnswered(
+                            success
+                        )
                 }
             },
             ContextCompat
@@ -914,6 +1014,7 @@ class MainActivity : AppCompatActivity() {
         camera: Camera
     ) {
         focusRequest++
+        focusChecker.stop()
         focusView.hideNow()
 
         val state =
@@ -1059,10 +1160,16 @@ class MainActivity : AppCompatActivity() {
                     cameraProvider =
                         future.get()
 
-                    if (!bindCurrentCameraMode()) {
-                        showStatus(
-                            "Camera could not start."
-                        )
+                    // The picture's shape is known after the first layout.
+                    captureFrame.doOnLayout {
+                        if (
+                            !isDestroyed &&
+                            !bindCurrentCameraMode()
+                        ) {
+                            showStatus(
+                                "Camera could not start."
+                            )
+                        }
                     }
 
                 } catch (
@@ -1113,6 +1220,121 @@ class MainActivity : AppCompatActivity() {
         return false
     }
 
+    /** Leaves a setup that started but shows no picture. */
+    private val videoStartCheck =
+        Runnable {
+            if (
+                captureMode ==
+                CaptureMode.VIDEO &&
+                activeRecording == null &&
+                lifecycle.currentState
+                    .isAtLeast(
+                        Lifecycle.State.RESUMED
+                    ) &&
+                cameraPreview
+                    .previewStreamState
+                    .value !=
+                PreviewView.StreamState
+                    .STREAMING
+            ) {
+                tryNextVideoSetup(
+                    "no picture"
+                )
+            }
+        }
+
+    private fun tryNextVideoSetup(
+        problem: String
+    ) {
+        videoProblems.add(
+            "${VideoSetup.entries[videoSetupIndex]}: $problem"
+        )
+
+        Log.w(
+            LOG_TAG,
+            "Video setup failed: ${videoProblems.last()}"
+        )
+
+        videoSetupIndex++
+
+        if (
+            videoSetupIndex <=
+            VideoSetup.entries.lastIndex &&
+            bindCurrentCameraMode()
+        ) {
+            return
+        }
+
+        // Nothing worked: go back to a camera and mode that do.
+        showVideoProblem()
+
+        videoSetupIndex =
+            0
+
+        if (
+            lensFacing ==
+            CameraSelector
+                .LENS_FACING_FRONT
+        ) {
+            lensFacing =
+                CameraSelector
+                    .LENS_FACING_BACK
+        } else {
+            captureMode =
+                CaptureMode.PHOTO
+
+            updateCaptureModeUi()
+        }
+
+        bindCurrentCameraMode()
+    }
+
+    private fun appVersion(): String =
+        runCatching {
+            packageManager
+                .getPackageInfo(
+                    packageName,
+                    0
+                )
+                .versionName
+        }.getOrNull()
+            .orEmpty()
+
+    private fun showVideoProblem() {
+        val details =
+            "Maclean Camera ${appVersion()}, " +
+                "${Build.MANUFACTURER} ${Build.MODEL}, " +
+                "Android ${Build.VERSION.RELEASE}, " +
+                "lens $lensFacing\n" +
+                videoProblems
+                    .joinToString("\n")
+
+        videoProblems.clear()
+
+        AlertDialog.Builder(this)
+            .setTitle(
+                "This camera could not start video"
+            )
+            .setMessage(details)
+            .setPositiveButton(
+                "Copy details"
+            ) { _, _ ->
+                getSystemService(
+                    ClipboardManager::class.java
+                ).setPrimaryClip(
+                    ClipData.newPlainText(
+                        "Maclean Camera",
+                        details
+                    )
+                )
+            }
+            .setNegativeButton(
+                "Close",
+                null
+            )
+            .show()
+    }
+
     /**
      * Some phones accept a video setting and report only later that the
      * camera cannot deliver it.
@@ -1126,6 +1348,10 @@ class MainActivity : AppCompatActivity() {
 
         state.removeObservers(this)
 
+        mainHandler.removeCallbacks(
+            videoStartCheck
+        )
+
         if (
             captureMode !=
             CaptureMode.VIDEO
@@ -1133,39 +1359,55 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
+        mainHandler.postDelayed(
+            videoStartCheck,
+            VIDEO_START_LIMIT_MILLIS
+        )
+
         state.observe(this) { value ->
+            val error =
+                value.error
+
             if (
-                value.error?.code ==
+                error?.code ==
                 CameraState.ERROR_STREAM_CONFIG &&
                 camera === activeCamera &&
-                activeRecording == null &&
-                videoSetupIndex <
-                VideoSetup.entries
-                    .lastIndex
+                activeRecording == null
             ) {
-                Log.w(
-                    LOG_TAG,
-                    "Video setup $videoSetupIndex was refused",
-                    value.error?.cause
-                )
-
                 state.removeObservers(this)
-                videoSetupIndex++
 
                 mainHandler.post {
                     if (
                         !isDestroyed &&
+                        camera === activeCamera &&
                         captureMode ==
                         CaptureMode.VIDEO &&
                         activeRecording == null
                     ) {
-                        bindCurrentCameraMode()
+                        tryNextVideoSetup(
+                            "refused by the camera " +
+                                error.cause
+                                    ?.message
+                                    .orEmpty()
+                                    .take(160)
+                        )
                     }
                 }
             }
         }
     }
 
+    /** Width divided by height of the picture on the screen. */
+    private fun pictureRatio(): Float =
+        captureFrame.width
+            .coerceAtLeast(1)
+            .toFloat() /
+            captureFrame.height
+                .coerceAtLeast(1)
+
+    @OptIn(
+        ExperimentalCamera2Interop::class
+    )
     private fun bindCamera(
         videoSetup: VideoSetup
     ): Boolean {
@@ -1184,13 +1426,37 @@ class MainActivity : AppCompatActivity() {
                 ?.rotation
                 ?: Surface.ROTATION_0
 
-        // Preview and photo show the same full 3:4 picture.
+        val screenRatio =
+            pictureRatio()
+
+        val wideVideo =
+            captureMode ==
+                CaptureMode.VIDEO &&
+                screenRatio <
+                CaptureAreaConfig
+                    .VIDEO_SHAPE_LIMIT
+
+        // Photos always use the whole sensor, which is 4:3.
         val pictureShape =
-            AspectRatioStrategy
-                .RATIO_4_3_FALLBACK_AUTO_STRATEGY
+            if (wideVideo) {
+                AspectRatioStrategy
+                    .RATIO_16_9_FALLBACK_AUTO_STRATEGY
+            } else {
+                AspectRatioStrategy
+                    .RATIO_4_3_FALLBACK_AUTO_STRATEGY
+            }
+
+        val previewBuilder =
+            Preview.Builder()
+
+        Camera2Interop
+            .Extender(previewBuilder)
+            .setSessionCaptureCallback(
+                focusChecker.captureCallback
+            )
 
         val preview =
-            Preview.Builder()
+            previewBuilder
                 .setResolutionSelector(
                     ResolutionSelector.Builder()
                         .setAspectRatioStrategy(
@@ -1289,8 +1555,7 @@ class MainActivity : AppCompatActivity() {
                     null
 
             } else {
-                videoWatermarkEffect
-                    .refreshSnapshot()
+                refreshVideoCard()
 
                 val qualitySelector =
                     if (
@@ -1323,8 +1588,13 @@ class MainActivity : AppCompatActivity() {
                                     .fullPicture
                             ) {
                                 setAspectRatio(
-                                    AspectRatio
-                                        .RATIO_4_3
+                                    if (wideVideo) {
+                                        AspectRatio
+                                            .RATIO_16_9
+                                    } else {
+                                        AspectRatio
+                                            .RATIO_4_3
+                                    }
                                 )
                             }
 
@@ -1340,26 +1610,57 @@ class MainActivity : AppCompatActivity() {
                         }
                         .build()
 
-                val newVideoCapture =
-                    VideoCapture
-                        .withOutput(
-                            recorder
-                        ).apply {
-                            targetRotation =
-                                rotation
-                        }
-
                 /**
-                 * Same 3:4 picture as in photo mode. If a phone only records
-                 * 16:9, the middle of it is used.
+                 * With one shared stream the front picture is mirrored for
+                 * the screen before the card is drawn. The video has to be
+                 * mirrored as well, or the card would be written backwards.
                  */
+                val newVideoCapture =
+                    VideoCapture.Builder(
+                        recorder
+                    )
+                        .setTargetRotation(
+                            rotation
+                        )
+                        .setMirrorMode(
+                            if (
+                                videoSetup
+                                    .sharedStream
+                            ) {
+                                MirrorMode
+                                    .MIRROR_MODE_ON_FRONT_ONLY
+                            } else {
+                                MirrorMode
+                                    .MIRROR_MODE_OFF
+                            }
+                        )
+                        .build()
+
+                val videoEffect =
+                    if (
+                        videoSetup.sharedStream
+                    ) {
+                        sharedStreamEffect
+                            ?: createVideoEffect(
+                                CameraEffect.PREVIEW or
+                                    CameraEffect
+                                        .VIDEO_CAPTURE
+                            ).also {
+                                sharedStreamEffect =
+                                    it
+                            }
+                    } else {
+                        videoWatermarkEffect
+                    }
+
+                /** The video shows exactly what the screen shows. */
                 val videoViewPort =
                     ViewPort.Builder(
                         Rational(
-                            CaptureAreaConfig
-                                .ASPECT_WIDTH,
-                            CaptureAreaConfig
-                                .ASPECT_HEIGHT
+                            captureFrame.width
+                                .coerceAtLeast(1),
+                            captureFrame.height
+                                .coerceAtLeast(1)
                         ),
                         rotation
                     )
@@ -1380,8 +1681,7 @@ class MainActivity : AppCompatActivity() {
                             videoViewPort
                         )
                         .addEffect(
-                            videoWatermarkEffect
-                                .effect
+                            videoEffect.effect
                         )
                         .build()
 
@@ -1399,6 +1699,19 @@ class MainActivity : AppCompatActivity() {
                 imageCapture =
                     null
             }
+
+            // The shared stream already contains the card. The view stays there
+            // unseen, so the card can still be dragged and pinched.
+            watermarkOverlay.alpha =
+                if (
+                    captureMode ==
+                    CaptureMode.VIDEO &&
+                    videoSetup.sharedStream
+                ) {
+                    0f
+                } else {
+                    1f
+                }
 
             flashEnabled =
                 false
@@ -1421,6 +1734,18 @@ class MainActivity : AppCompatActivity() {
                 "Camera $lensFacing, $captureMode, $videoSetup failed",
                 error
             )
+
+            if (
+                captureMode ==
+                CaptureMode.VIDEO
+            ) {
+                videoProblems.add(
+                    "$videoSetup: ${error.javaClass.simpleName} " +
+                        error.message
+                            .orEmpty()
+                            .take(160)
+                )
+            }
 
             provider.unbindAll()
 
@@ -1476,7 +1801,19 @@ class MainActivity : AppCompatActivity() {
 
         updateCaptureModeUi()
 
+        videoSetupIndex =
+            0
+
+        videoProblems.clear()
+
         if (!bindCurrentCameraMode()) {
+            if (
+                newMode ==
+                CaptureMode.VIDEO
+            ) {
+                showVideoProblem()
+            }
+
             captureMode =
                 previousMode
 
@@ -1562,8 +1899,7 @@ class MainActivity : AppCompatActivity() {
                         info
 
                     updateWatermarkPreview()
-                    videoWatermarkEffect
-                        .refreshSnapshot()
+                    refreshVideoCard()
                 },
                 onFailure = {
                     if (
@@ -1577,8 +1913,7 @@ class MainActivity : AppCompatActivity() {
                         LocationInfo()
 
                     updateWatermarkPreview()
-                    videoWatermarkEffect
-                        .refreshSnapshot()
+                    refreshVideoCard()
                 }
             )
     }
@@ -1642,6 +1977,9 @@ class MainActivity : AppCompatActivity() {
         val capturedSettings =
             watermarkSettings.copy()
 
+        val capturedRatio =
+            pictureRatio()
+
         val tempPhoto =
             try {
                 File.createTempFile(
@@ -1700,7 +2038,8 @@ class MainActivity : AppCompatActivity() {
                             createWatermarkData(
                                 capturedAt
                             ),
-                            capturedSettings
+                            capturedSettings,
+                            capturedRatio
                         )
                     }
 
@@ -1734,7 +2073,8 @@ class MainActivity : AppCompatActivity() {
         tempPhoto: File,
         data: WatermarkData,
         settings:
-            WatermarkSettings
+            WatermarkSettings,
+        ratio: Float
     ) {
         if (
             imageProcessorExecutor
@@ -1760,7 +2100,8 @@ class MainActivity : AppCompatActivity() {
                                 applicationContext,
                                 tempPhoto,
                                 data,
-                                settings
+                                settings,
+                                ratio
                             )
 
                     val savedUri =
@@ -1910,8 +2251,7 @@ class MainActivity : AppCompatActivity() {
         legacyVideoFile =
             null
 
-        videoWatermarkEffect
-            .refreshSnapshot()
+        refreshVideoCard()
 
         try {
             val pendingRecording =
@@ -2897,7 +3237,16 @@ class MainActivity : AppCompatActivity() {
             flashEnabled =
                 false
 
+            videoProblems.clear()
+
             if (!bindCurrentCameraMode()) {
+                if (
+                    captureMode ==
+                    CaptureMode.VIDEO
+                ) {
+                    showVideoProblem()
+                }
+
                 lensFacing =
                     previousLens
 
@@ -3037,8 +3386,7 @@ class MainActivity : AppCompatActivity() {
                 "Choose a reason"
             }
 
-        videoWatermarkEffect
-            .refreshSnapshot()
+        refreshVideoCard()
 
         updateWatermarkPreview()
     }
@@ -3095,48 +3443,160 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val purposes =
-            CustomizeActivity.PURPOSES
-
-        AlertDialog.Builder(this)
-            .setTitle(
-                "Why is this photo taken?"
+        val dialog =
+            AppCompatDialog(
+                this,
+                R.style.MacleanSheet
             )
-            .setSingleChoiceItems(
-                purposes.toTypedArray(),
-                purposes.indexOf(
-                    profile.purpose
-                )
-            ) { dialog, index ->
 
-                val changed =
-                    profile.copy(
-                        purpose =
-                            purposes[index]
-                    )
-
-                persistWatermarkSettings()
-
-                WatermarkStore.saveProfile(
-                    this,
-                    changed
-                )
-
-                applyProfile(changed)
-                dialog.dismiss()
-            }
-            .setPositiveButton(
-                "Change site"
-            ) { _, _ ->
-                openCustomize(
-                    CustomizeActivity.TAB_SITE
-                )
-            }
-            .setNegativeButton(
-                "Cancel",
-                null
+        val view =
+            layoutInflater.inflate(
+                R.layout.dialog_purpose,
+                null,
+                false
             )
-            .show()
+
+        view.findViewById<TextView>(
+            R.id.purposeSite
+        ).text =
+            if (
+                profile.site.isBlank()
+            ) {
+                "No site added yet"
+            } else {
+                "Site: ${profile.site}"
+            }
+
+        fillPurposes(
+            view.findViewById(
+                R.id.purposeRows
+            )
+        ) { purpose ->
+            val changed =
+                profile.copy(
+                    purpose = purpose
+                )
+
+            persistWatermarkSettings()
+
+            WatermarkStore.saveProfile(
+                this,
+                changed
+            )
+
+            applyProfile(changed)
+            dialog.dismiss()
+        }
+
+        view.findViewById<View>(
+            R.id.purposeCancel
+        ).setOnClickListener {
+            dialog.dismiss()
+        }
+
+        view.findViewById<View>(
+            R.id.purposeChangeSite
+        ).setOnClickListener {
+            dialog.dismiss()
+
+            openCustomize(
+                CustomizeActivity.TAB_SITE
+            )
+        }
+
+        dialog.setContentView(view)
+        dialog.show()
+
+        dialog.window?.apply {
+            setGravity(
+                Gravity.BOTTOM
+            )
+
+            val margin =
+                (
+                    12 *
+                        resources
+                            .displayMetrics
+                            .density
+                ).toInt()
+
+            setLayout(
+                rootContainer.width -
+                    margin * 2,
+                ViewGroup.LayoutParams
+                    .WRAP_CONTENT
+            )
+
+            attributes =
+                attributes.apply {
+                    y = margin
+                }
+        }
+    }
+
+    /** Two large buttons per row; the current reason is filled in. */
+    private fun fillPurposes(
+        rows: LinearLayout,
+        onPick: (String) -> Unit
+    ) {
+        val gap =
+            (
+                10 *
+                    resources
+                        .displayMetrics
+                        .density
+            ).toInt()
+
+        CustomizeActivity.PURPOSES
+            .chunked(2)
+            .forEach { pair ->
+                val row =
+                    LinearLayout(this)
+
+                pair.forEachIndexed {
+                        index,
+                        purpose ->
+
+                    val button =
+                        layoutInflater.inflate(
+                            R.layout.view_option,
+                            row,
+                            false
+                        ) as TextView
+
+                    button.text =
+                        purpose
+
+                    button.isSelected =
+                        purpose ==
+                            profile.purpose
+
+                    button.setOnClickListener {
+                        onPick(purpose)
+                    }
+
+                    if (index > 0) {
+                        (
+                            button.layoutParams as
+                                LinearLayout.LayoutParams
+                        ).marginStart = gap
+                    }
+
+                    row.addView(button)
+                }
+
+                rows.addView(
+                    row,
+                    LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams
+                            .MATCH_PARENT,
+                        ViewGroup.LayoutParams
+                            .WRAP_CONTENT
+                    ).apply {
+                        topMargin = gap
+                    }
+                )
+            }
     }
 
     private fun persistWatermarkSettings() {
@@ -3344,6 +3804,11 @@ class MainActivity : AppCompatActivity() {
                 clockRunnable
             )
 
+        mainHandler
+            .removeCallbacks(
+                videoStartCheck
+            )
+
         activeCamera
             ?.cameraControl
             ?.enableTorch(false)
@@ -3368,12 +3833,15 @@ class MainActivity : AppCompatActivity() {
                 hideStatusRunnable
             )
 
+        focusChecker.stop()
+
         activeRecording?.close()
         activeRecording =
             null
 
         cameraProvider?.unbindAll()
         videoWatermarkEffect.close()
+        sharedStreamEffect?.close()
         videoEffectThread.quitSafely()
         imageProcessorExecutor.shutdown()
 

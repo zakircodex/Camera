@@ -15,6 +15,8 @@ import androidx.camera.effects.OverlayEffect
 class VideoWatermarkEffect(
     private val context: Context,
     handler: Handler,
+    /** VIDEO_CAPTURE, or PREVIEW and VIDEO_CAPTURE for one shared stream. */
+    targets: Int,
     private val dataProvider:
         () -> WatermarkData,
     private val settingsProvider:
@@ -25,7 +27,7 @@ class VideoWatermarkEffect(
 
     val effect =
         OverlayEffect(
-            CameraEffect.VIDEO_CAPTURE,
+            targets,
             0,
             handler
         ) { throwable ->
@@ -182,7 +184,7 @@ class VideoWatermarkEffect(
     }
 
     /**
-     * frame.cropRect already contains the 3:4 CameraX ViewPort crop, so the watermark is laid out on the complete cropped frame.
+     * frame.cropRect already contains the CameraX ViewPort crop, so the watermark is laid out on the complete cropped frame.
      */
     private fun currentCard(
         width: Int,

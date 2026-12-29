@@ -7,7 +7,7 @@
     android:background="@color/black"
     android:keepScreenOn="true">
 
-    <!-- Exactly what is saved: the full 3:4 picture of the camera. -->
+    <!-- Exactly what is saved. Its size is set by CameraScreenLayout. -->
     <FrameLayout
         android:id="@+id/captureFrame"
         android:layout_width="match_parent"

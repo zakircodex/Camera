@@ -1,13 +1,14 @@
 package com.maclean.camera
 
 /**
- * Phone sensors take 3:4 pictures. The preview frame, the photo and the video
- * all use exactly this shape, so nothing has to be cut away when saving.
+ * The picture fills the screen from the top down to the buttons, and exactly
+ * what is visible there is saved. These are the limits for its shape, given as
+ * width divided by height.
  */
 object CaptureAreaConfig {
-    const val ASPECT_WIDTH = 3
-    const val ASPECT_HEIGHT = 4
+    const val TALLEST_RATIO = 9f / 16f
+    const val WIDEST_RATIO = 1f
 
-    /** Width divided by height. */
-    const val RATIO = ASPECT_WIDTH.toFloat() / ASPECT_HEIGHT
+    /** Below this, 16:9 video fits the picture better than 4:3. */
+    const val VIDEO_SHAPE_LIMIT = 0.66f
 }
